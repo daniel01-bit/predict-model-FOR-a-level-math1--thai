@@ -81,13 +81,39 @@ MODE_LABELS = {
 GREETINGS = [
     ("TH", "เราจะเริ่มจากตรงไหนก่อนดี"),
     ("TH", "พร้อมลุยข้อสอบ A-Level คณิต 1 วันนี้ไหม"),
+    ("TH", "เลือกโหมดด้านล่าง แล้วมาวัดฝีมือกันเลย"),
+    ("DE", "Wo sollen wir anfangen?"),
+    ("DE", "Bereit für die nächste Mathe-Challenge?"),
     ("EN", "Where should we start?"),
     ("EN", "Ready to tackle A-Level Math today?"),
-    ("DE", "Bereit für die nächste Mathe-Challenge?"),
+    ("FR", "Par où commençons-nous ?"),
     ("FR", "Prêt pour un défi de mathématiques ?"),
-    ("JA", "今日の数学模試に挑戦しますか？"),
+    ("RU", "С чего начнём сегодня?"),
+    ("ZH", "我们从哪里开始？"),
     ("ZH", "准备好挑战今天的数学模拟题了吗？"),
+    ("JA", "どこから始めましょうか？"),
+    ("JA", "今日の数学模試に挑戦しますか？"),
 ]
+
+CHALLENGE_GREETINGS = [
+    ("TH", "แน่จริงก็เลื่อนไป Level 3 สิ"),
+    ("TH", "ไหวแค่ไหน... ลองเลือกระดับความโหดดูเลย"),
+    ("TH", "กล้าท้าชนโจทย์คัดแยกคะแนนไหมล่ะ"),
+    ("DE", "Traust du dich an Level 3 heran?"),
+    ("EN", "Dare to slide it all the way to Level 3?"),
+    ("EN", "Pick your pain. Prove your math."),
+    ("FR", "Oses-tu tenter le niveau 3 ?"),
+    ("RU", "Рискнёшь выбрать 3-й уровень?"),
+    ("ZH", "敢直接拉到 Level 3 挑战吗？"),
+    ("JA", "レベル3に挑む覚悟はあるか？"),
+]
+
+PI_DIGITS = (
+    "3.14159265358979323846264338327950288419716939937510"
+    "58209749445923078164062862089986280348253421170679"
+    "82148086513282306647093844609550582231725359408128"
+    "48111745028410270193852110555964462294895493038196"
+)
 
 
 def _sync_streamlit_secrets() -> None:
@@ -246,10 +272,42 @@ def _inject_original_css(level: int) -> None:
     }}
   }}
 
+  /* Pinned Top-Left User Guide Button (exact match to web/index.html .guide-fab) */
+  .st-key-open_guide_btn {{
+    position: fixed !important;
+    top: 18px !important;
+    left: 20px !important;
+    z-index: 999 !important;
+    width: auto !important;
+  }}
+  .st-key-open_guide_btn button {{
+    background: rgba(20, 21, 26, 0.92) !important;
+    backdrop-filter: blur(12px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 999px !important;
+    padding: 7px 16px !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    color: #f3f4f6 !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38) !important;
+    min-height: 36px !important;
+  }}
+  .st-key-open_guide_btn button:hover {{
+    border-color: {t['accent']} !important;
+    background: rgba(28, 30, 38, 0.96) !important;
+    transform: translateY(-1px);
+  }}
+  @media (max-width: 1040px) {{
+    .st-key-open_guide_btn {{
+      position: static !important;
+      margin-bottom: 10px !important;
+    }}
+  }}
+
   /* Centered Greeting */
   .greeting-wrap {{
     text-align: center;
-    margin: 54px 0 38px;
+    margin: 54px 0 40px;
   }}
   .greeting-text {{
     font-size: clamp(26px, 4.2vw, 38px);
@@ -266,20 +324,30 @@ def _inject_original_css(level: int) -> None:
     opacity: 0.72;
   }}
 
-  /* Spinning π-Digit Donut Loader (exact SVG animation from web/index.html) */
+  /* Dead-Center Spinning π-Digit Donut Loader (matching web/index.html) */
+  .donut-stage {{
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    margin: 28px 0 24px;
+  }}
   .donut-wrap {{
     position: relative;
-    width: 170px;
-    height: 170px;
-    margin: 26px auto 18px;
+    width: 260px;
+    height: 260px;
+    margin: 0 auto;
     display: flex;
     align-items: center;
     justify-content: center;
   }}
   .donut-svg {{
-    width: 170px;
-    height: 170px;
+    width: 260px;
+    height: 260px;
+    overflow: visible;
     animation: piSpin 14s linear infinite;
+    filter: drop-shadow(0 0 26px {t['aura']});
   }}
   @keyframes piSpin {{
     from {{ transform: rotate(0deg); }}
@@ -287,35 +355,88 @@ def _inject_original_css(level: int) -> None:
   }}
   .donut-center {{
     position: absolute;
-    font-size: 26px;
+    font-size: 34px;
+    font-weight: 600;
     color: {t['bright']};
-    font-family: 'JetBrains Mono', serif;
+    font-family: 'Times New Roman', Georgia, serif;
+    text-shadow: 0 0 18px {t['aura']};
+    user-select: none;
   }}
 
-  /* Floating Stacked Oval Mode Pills — matching web/index.html .mode-pill */
-  .mode-stack-wrap .stButton > button {{
+  /* Exact Floating Stacked Oval Mode Pills — pixel-matched to web/index.html */
+  .st-key-pill_question,
+  .st-key-pill_mini,
+  .st-key-pill_mock {{
+    max-width: 440px !important;
+    margin: 0 auto 14px !important;
+  }}
+  .st-key-pill_question button,
+  .st-key-pill_mini button,
+  .st-key-pill_mock button {{
     width: 100% !important;
-    min-height: 76px !important;
+    min-height: 82px !important;
     border-radius: 999px !important;
-    background: rgba(20, 21, 26, 0.92) !important;
-    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    background: rgba(24, 25, 31, 0.90) !important;
+    border: 1px solid rgba(255, 255, 255, 0.11) !important;
     color: #f3f4f6 !important;
+    padding: 18px 24px 18px 26px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 14px !important;
     text-align: left !important;
-    padding: 16px 28px !important;
-    margin-bottom: 6px !important;
-    transition: all 0.2s ease !important;
+    transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease !important;
+  }}
+  .st-key-pill_question button > div,
+  .st-key-pill_mini button > div,
+  .st-key-pill_mock button > div {{
+    flex: 1 !important;
+    text-align: left !important;
+  }}
+  .st-key-pill_question button p,
+  .st-key-pill_mini button p,
+  .st-key-pill_mock button p {{
+    margin: 0 !important;
     white-space: pre-line !important;
-    line-height: 1.45 !important;
-    font-size: 14.5px !important;
+    line-height: 1.48 !important;
+    font-size: 12.5px !important;
+    color: #9ca3af !important;
+    text-align: left !important;
   }}
-  .mode-stack-wrap .stButton > button:hover {{
-    background: rgba(30, 32, 42, 0.96) !important;
-    border-color: {t['accent']} !important;
-    transform: translateY(-1px);
+  .st-key-pill_question button p::first-line,
+  .st-key-pill_mini button p::first-line,
+  .st-key-pill_mock button p::first-line {{
+    font-size: 15px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.06em !important;
+    color: #f3f4f6 !important;
   }}
-  .mode-stack-wrap .stButton > button[kind="primary"] {{
-    border-color: {t['accent']}99 !important;
-    background: rgba(24, 28, 22, 0.94) !important;
+  .st-key-pill_question button::after,
+  .st-key-pill_mini button::after,
+  .st-key-pill_mock button::after {{
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11.5px;
+    color: #d9eab8;
+    background: rgba(107, 142, 35, 0.20);
+    border: 1px solid rgba(132, 169, 77, 0.34);
+    padding: 5px 12px;
+    border-radius: 999px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }}
+  .st-key-pill_question button::after {{ content: "1 ข้อ • Interactive"; }}
+  .st-key-pill_mini button::after {{ content: "15 ข้อ"; }}
+  .st-key-pill_mock button::after {{ content: "30 ข้อ • A-Level 70"; }}
+  .st-key-pill_mock button {{
+    border-color: rgba(132, 169, 77, 0.40) !important;
+  }}
+  .st-key-pill_question button:hover,
+  .st-key-pill_mini button:hover,
+  .st-key-pill_mock button:hover {{
+    transform: translateY(-2px) !important;
+    background: rgba(34, 37, 48, 0.96) !important;
+    border-color: rgba(132, 169, 77, 0.52) !important;
+    box-shadow: 0 10px 30px rgba(74, 112, 38, 0.30) !important;
   }}
 
   /* General pill buttons (Difficulty panel, quiz actions, popover) */
@@ -396,21 +517,68 @@ def _inject_original_css(level: int) -> None:
 
 
 def _render_pi_donut_html(accent: str, bright: str) -> str:
+    start = 0 if random.random() < 0.4 else random.randint(0, len(PI_DIGITS) - 36)
+    ring_digits = PI_DIGITS[start : start + 35]
     return f"""
-<div class="donut-wrap">
-  <svg class="donut-svg" viewBox="0 0 220 220" aria-hidden="true">
-    <defs>
-      <path id="piPath" d="M 110,110 m -78,0 a 78,78 0 1,1 156,0 a 78,78 0 1,1 -156,0" />
-    </defs>
-    <circle cx="110" cy="110" r="102" fill="none" stroke="{accent}" stroke-opacity="0.28" stroke-width="1.2" />
-    <circle cx="110" cy="110" r="52" fill="none" stroke="{accent}" stroke-opacity="0.22" stroke-width="1" />
-    <text fill="{bright}" font-family="JetBrains Mono, monospace" font-size="11.5" letter-spacing="2.2">
-      <textPath href="#piPath" startOffset="0%" textLength="480" lengthAdjust="spacing">3.1415926535897932384626433832795028</textPath>
-    </text>
-  </svg>
-  <span class="donut-center">&pi;</span>
+<div class="donut-stage">
+  <div class="donut-wrap">
+    <svg class="donut-svg" viewBox="0 0 220 220" aria-hidden="true">
+      <defs>
+        <path id="piPath" d="M 110,110 m -78,0 a 78,78 0 1,1 156,0 a 78,78 0 1,1 -156,0" />
+      </defs>
+      <circle cx="110" cy="110" r="102" fill="{accent}" fill-opacity="0.06" stroke="{accent}" stroke-opacity="0.34" stroke-width="1.2" stroke-dasharray="4 5" />
+      <circle cx="110" cy="110" r="52" fill="none" stroke="{accent}" stroke-opacity="0.22" stroke-width="1" />
+      <text fill="#edf7db" font-family="JetBrains Mono, monospace" font-size="21" font-weight="600" letter-spacing="0.05em">
+        <textPath href="#piPath" startOffset="0%" textLength="480" lengthAdjust="spacing">{ring_digits}</textPath>
+      </text>
+    </svg>
+    <span class="donut-center">&pi;</span>
+  </div>
 </div>
 """
+
+
+@st.dialog("คู่มือการใช้งาน & วิธีตั้งค่า API Key", width="large")
+def _show_user_guide_dialog() -> None:
+    tab_use, tab_api = st.tabs(["คู่มือการใช้งาน", "วิธีขอ & ใส่ API Key"])
+    with tab_use:
+        st.markdown(
+            """
+**1. เลือกโมเดล AI ที่ด้านบน**
+- เมนูด้านบนจะแสดงเฉพาะ AI ที่เชื่อมต่อ API Key แล้ว หากยังไม่มีให้กดปุ่ม **`API Keys`** ด้านขวาเพื่อใส่คีย์ก่อน
+
+**2. เลือกรูปแบบข้อสอบที่ต้องการสร้าง**
+- **QUESTION (1 ข้อ):** สุ่มโจทย์ 1 ข้อ ทำและตรวจคำตอบบนหน้าเว็บทันทีพร้อมเฉลยและจุดหลอก
+- **MINI-TEST (15 ข้อ):** คละ 15 บท (ปรนัย 12 + อัตนัย 3) โหลดเป็น **A4 PDF ตัวข้อสอบ + เฉลยละเอียด**
+- **MOCK-TEST (30 ข้อ):** ข้อสอบจำลอง A-Level คณิต 1 ครบ 30 ข้อตาม Blueprint จริงจากโมเดลทำนาย (ปรนัย 25 + อัตนัย 5)
+
+**3. เลือกระดับความยาก (Level 1 – 3)**
+- **Level 1 (สีเขียวมะกอก):** มาตรฐานข้อสอบจริง A-Level 61 (สสวท.)
+- **Level 2 (สีม่วง):** ยากขึ้น +50% เน้นบูรณาการข้ามบทและตัวหลอกหลายชั้น
+- **Level 3 (สีแดงเข้ม):** โหดสุด +125% แนวข้อสอบคัดแยกคะแนนระดับท็อป
+
+**4. การตรวจคำตอบด้วย SymPy 100%**
+- ทุกข้อที่ AI สร้างจะถูกส่งเข้า **SymPy Verification Gate** ตรวจคำตอบและเงื่อนไขทางคณิตศาสตร์ก่อนแสดงผล สามารถดูโควตาได้ที่มุมบนขวา
+            """
+        )
+    with tab_api:
+        st.markdown(
+            """
+**Google Gemini (แนะนำ • มีโควตาฟรีทุกวัน)**
+1. เข้าไปที่ [aistudio.google.com/apikey](https://aistudio.google.com/apikey) แล้วล็อกอินด้วยบัญชี Google
+2. กดปุ่ม **Create API Key** แล้วคัดลอกคีย์ที่ได้ (ขึ้นต้นด้วย `AIza...`)
+3. กดปุ่ม **`API Keys`** ด้านบนของเว็บ วางลงช่อง `GEMINI_API_KEY` แล้วกด **บันทึก**
+
+**OpenAI / Anthropic Claude / OpenRouter (แบบเติมเงิน)**
+- **OpenAI:** ขอคีย์ที่ [platform.openai.com/api-keys](https://platform.openai.com/api-keys) → ใส่ช่อง `OPENAI_API_KEY`
+- **Anthropic Claude:** ขอคีย์ที่ [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys) → ใส่ช่อง `ANTHROPIC_API_KEY`
+- **OpenRouter:** ขอคีย์ที่ [openrouter.ai/keys](https://openrouter.ai/keys) → ใส่ช่อง `OPENROUTER_API_KEY`
+
+**Local Ollama (รันฟรีบนเครื่อง 100% — ใช้เมื่อรันบนเครื่องตัวเอง)**
+1. ติดตั้งจาก [ollama.com](https://ollama.com) แล้วรัน `ollama pull qwen3.5:4b`
+2. เปิดโปรแกรม Ollama ทิ้งไว้ ระบบจะตรวจเจออัตโนมัติผ่าน `http://localhost:11434`
+            """
+        )
 
 
 def main() -> None:
@@ -430,6 +598,8 @@ def main() -> None:
         st.session_state.difficulty_level = 1
     if "greeting" not in st.session_state:
         st.session_state.greeting = random.choice(GREETINGS)
+    if "challenge_greeting" not in st.session_state:
+        st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
     if "last_result" not in st.session_state:
         st.session_state.last_result = None
     if "checked_single" not in st.session_state:
@@ -438,6 +608,10 @@ def main() -> None:
     level = int(st.session_state.difficulty_level) if st.session_state.view != "home" else 1
     theme = LEVEL_THEMES[level]
     _inject_original_css(level)
+
+    # Pinned Top-Left User Guide Button (opens 2-tab dialog)
+    if st.button("📖 คู่มือใช้งาน", key="open_guide_btn"):
+        _show_user_guide_dialog()
 
     # Top Bar: Model Selector Pill + API Keys Popover
     providers = list_provider_status()
@@ -624,46 +798,49 @@ def main() -> None:
             """,
             unsafe_allow_html=True,
         )
-        st.markdown('<div class="mode-stack-wrap">', unsafe_allow_html=True)
         if st.button(
-            "QUESTION   •   1 ข้อ Interactive\nสุ่มโจทย์ 1 ข้อ ทำและตรวจคำตอบบนหน้าเว็บทันที",
+            "QUESTION\nสุ่มโจทย์ 1 ข้อ ทำและตรวจคำตอบบนหน้าเว็บทันที",
             key="pill_question",
             use_container_width=True,
         ):
             st.session_state.pending_mode = "question"
+            st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
             st.session_state.view = "difficulty"
             st.rerun()
 
         if st.button(
-            "MINI-TEST   •   15 ข้อ\nแบบทดสอบ 15 ข้อ สุ่มกระจายให้หลากหลายบทที่สุด",
+            "MINI-TEST\nแบบทดสอบ 15 ข้อ สุ่มกระจายให้หลากหลายบทที่สุด",
             key="pill_mini",
             use_container_width=True,
         ):
             st.session_state.pending_mode = "mini_test"
+            st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
             st.session_state.view = "difficulty"
             st.rerun()
 
         if st.button(
-            "MOCK-TEST   •   30 ข้อ A-Level 70\nข้อสอบจำลอง A-Level 70 จริงจากโมเดลทำนาย (Blueprint ครบ 30 ข้อ)",
+            "MOCK-TEST\nข้อสอบจำลอง A-Level 70 จริงจากโมเดลทำนาย (Blueprint ครบ 30 ข้อ)",
             key="pill_mock",
-            type="primary",
             use_container_width=True,
         ):
             st.session_state.pending_mode = "mock_test"
+            st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
             st.session_state.view = "difficulty"
             st.rerun()
-        st.markdown("</div>", unsafe_allow_html=True)
         return
 
     # ================= VIEW 2: STEP 2 DIFFICULTY SLIDER (Olive / Purple / Crimson) =================
     if st.session_state.view == "difficulty":
         mode = st.session_state.pending_mode or "mock_test"
         mode_title, mode_badge = MODE_LABELS[mode]
-        st.markdown(
-            f"""
-<div class="greeting-wrap" style="margin:26px 0 22px;">
-  <div class="greeting-text" style="font-size:clamp(22px,3.6vw,30px);">เลือกระดับความยากที่ต้องการท้าทาย</div>
-  <div class="lang-tag">{theme['badge']}</div>
+        c_lang, c_text = st.session_state.challenge_greeting
+        stage_holder = st.empty()
+        with stage_holder.container():
+            st.markdown(
+                f"""
+<div class="greeting-wrap" style="margin:36px 0 26px;">
+  <div class="greeting-text">{c_text}</div>
+  <div class="lang-tag">{c_lang}</div>
 </div>
 <div class="diff-card">
   <div class="diff-meta-row">
@@ -674,30 +851,35 @@ def main() -> None:
     <strong style="color:#f8fafc;">{theme['title']}</strong><br/>{theme['desc']}
   </div>
 </div>
-            """,
-            unsafe_allow_html=True,
-        )
+                """,
+                unsafe_allow_html=True,
+            )
 
-        new_lv = st.select_slider(
-            "ระดับความยาก",
-            options=[1, 2, 3],
-            value=level,
-            format_func=lambda x: {1: "LEVEL 1 • A-Level จริง", 2: "LEVEL 2 • ยาก +50%", 3: "LEVEL 3 • โหด +125%"}[x],
-            label_visibility="collapsed",
-        )
-        if new_lv != level:
-            st.session_state.difficulty_level = new_lv
-            st.rerun()
-
-        b1, b2 = st.columns([1, 2])
-        with b1:
-            if st.button("ย้อนกลับ", use_container_width=True):
-                st.session_state.view = "home"
-                st.session_state.difficulty_level = 1
+            new_lv = st.select_slider(
+                "ระดับความยาก",
+                options=[1, 2, 3],
+                value=level,
+                format_func=lambda x: {1: "LEVEL 1 • A-Level จริง", 2: "LEVEL 2 • ยาก +50%", 3: "LEVEL 3 • โหด +125%"}[x],
+                label_visibility="collapsed",
+            )
+            if new_lv != level:
+                st.session_state.difficulty_level = new_lv
                 st.rerun()
-        with b2:
-            if st.button("เริ่มสร้างข้อสอบ", type="primary", use_container_width=True):
-                _run_generation(mode, new_lv)
+
+            b1, b2 = st.columns([1, 2])
+            with b1:
+                back_clicked = st.button("ย้อนกลับ", use_container_width=True)
+            with b2:
+                start_clicked = st.button("เริ่มสร้างข้อสอบ", type="primary", use_container_width=True)
+
+        if back_clicked:
+            st.session_state.view = "home"
+            st.session_state.difficulty_level = 1
+            st.session_state.greeting = random.choice(GREETINGS)
+            st.rerun()
+        if start_clicked:
+            stage_holder.empty()
+            _run_generation(mode, new_lv)
         return
 
     # ================= VIEW 3: RESULT (Interactive QUESTION or PDF Panel) =================
