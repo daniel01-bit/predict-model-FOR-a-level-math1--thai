@@ -1242,10 +1242,144 @@
     border-radius: 14px;
     background: #ffffff;
   }
+
+  /* Top-Left User Guide Button & Interactive Guide Modal */
+  .guide-fab {
+    position: fixed;
+    top: 18px;
+    left: 20px;
+    z-index: 40;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(20, 21, 26, 0.92);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 8px 15px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+    transition: border-color 0.2s, background 0.2s, transform 0.16s, box-shadow 0.2s;
+  }
+
+  .guide-fab:hover {
+    border-color: rgba(var(--accent-rgb), 0.65);
+    background: rgba(28, 30, 38, 0.96);
+    transform: translateY(-1px);
+    box-shadow: 0 10px 26px rgba(var(--accent-deep-rgb), 0.28);
+  }
+
+  .guide-fab svg {
+    color: var(--accent-bright);
+    flex-shrink: 0;
+  }
+
+  .modal-box.guide-box {
+    max-width: 680px;
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    padding: 24px 26px;
+  }
+
+  .guide-tabs {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding-bottom: 12px;
+  }
+
+  .guide-tab {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    border-radius: 999px;
+    padding: 7px 16px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.18s ease;
+  }
+
+  .guide-tab:hover {
+    color: var(--text);
+    border-color: rgba(var(--accent-rgb), 0.45);
+  }
+
+  .guide-tab.active {
+    background: rgba(var(--accent-deep-rgb), 0.28);
+    border-color: rgba(var(--accent-rgb), 0.72);
+    color: #fff;
+  }
+
+  .guide-body {
+    overflow-y: auto;
+    padding-right: 4px;
+    text-align: left;
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: #d1d5db;
+  }
+
+  .guide-pane { display: none; }
+  .guide-pane.active { display: block; }
+
+  .guide-step {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 14px;
+    padding: 12px 15px;
+    margin-bottom: 10px;
+  }
+
+  .guide-step-title {
+    color: var(--accent-soft);
+    font-weight: 600;
+    font-size: 13.5px;
+    margin-bottom: 4px;
+  }
+
+  .guide-step a {
+    color: var(--accent-bright);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .guide-step code {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    background: rgba(255, 255, 255, 0.07);
+    padding: 1px 6px;
+    border-radius: 6px;
+    color: #f3f4f6;
+  }
+
+  .guide-step ol, .guide-step ul {
+    margin: 4px 0 0 18px;
+  }
+
+  .guide-step li { margin-bottom: 3px; }
 </style>
 </head>
 <body>
 <div class="app-shell">
+  <!-- Top-Left User Guide & API Key Tutorial Button -->
+  <button id="openGuideBtn" class="guide-fab" type="button" onclick="openGuideModal('usage')" title="คู่มือการใช้งานและวิธีขอ API Key">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+      <line x1="9" y1="7" x2="16" y2="7"/>
+      <line x1="9" y1="11" x2="14" y2="11"/>
+    </svg>
+    <span>คู่มือใช้งาน</span>
+  </button>
+
   <!-- Top Bar: Model & Multi-API Switcher -->
   <header class="top-bar">
     <div class="model-pill" title="เลือกโมเดลตาม API ที่ตั้งค่าไว้">
@@ -1475,6 +1609,80 @@
 
     <div id="errorBanner" class="error-banner"></div>
   </main>
+</div>
+
+<!-- User Guide & API Key Setup Modal -->
+<div id="guideModal" class="modal-backdrop" onclick="if (event.target === this) closeGuideModal()">
+  <div class="modal-box guide-box">
+    <div class="modal-head">
+      <h3>คู่มือการใช้งาน &amp; วิธีตั้งค่า API Key</h3>
+      <button class="close-x" type="button" onclick="closeGuideModal()" aria-label="ปิดคู่มือ">&times;</button>
+    </div>
+    <div class="guide-tabs" role="tablist">
+      <button id="guideTabUsage" type="button" class="guide-tab active" onclick="switchGuideTab('usage')">คู่มือการใช้งาน</button>
+      <button id="guideTabApi" type="button" class="guide-tab" onclick="switchGuideTab('apikey')">วิธีขอ &amp; ใส่ API Key</button>
+    </div>
+    <div class="guide-body">
+      <!-- Tab 1: Usage Guide -->
+      <div id="guidePaneUsage" class="guide-pane active">
+        <div class="guide-step">
+          <div class="guide-step-title">1. เลือกโมเดล AI ที่ด้านบน</div>
+          <div>เมนูด้านบนจะแสดงเฉพาะ AI ที่เชื่อมต่อ API Key แล้ว (จุดสีเขียว = พร้อมใช้งาน) หากยังไม่มีให้กดปุ่ม <code>API Keys</code> เพื่อใส่คีย์ก่อน</div>
+        </div>
+        <div class="guide-step">
+          <div class="guide-step-title">2. เลือกรูปแบบข้อสอบที่ต้องการสร้าง</div>
+          <ul>
+            <li><strong>QUESTION (1 ข้อ):</strong> สุ่มโจทย์ 1 ข้อ ทำและตรวจคำตอบบนหน้าเว็บทันทีพร้อมเฉลยและจุดหลอก</li>
+            <li><strong>MINI-TEST (15 ข้อ):</strong> คละ 15 บท (ปรนัย 12 + อัตนัย 3) ออกเป็นไฟล์ <strong>A4 PDF ตัวข้อสอบ + เฉลยละเอียด</strong></li>
+            <li><strong>MOCK-TEST (30 ข้อ):</strong> ข้อสอบจำลอง A-Level คณิต 1 ครบ 30 ข้อตาม Blueprint จริงจากโมเดลทำนาย (ปรนัย 25 + อัตนัย 5)</li>
+          </ul>
+        </div>
+        <div class="guide-step">
+          <div class="guide-step-title">3. เลือกระดับความยาก (Level 1 – 3)</div>
+          <ul>
+            <li><strong>Level 1 (สีเขียวมะกอก):</strong> มาตรฐานข้อสอบจริง A-Level 61 (สสวท.)</li>
+            <li><strong>Level 2 (สีม่วง):</strong> ยากขึ้น +50% เน้นบูรณาการข้ามบทและตัวหลอกหลายชั้น</li>
+            <li><strong>Level 3 (สีแดงเข้ม):</strong> โหดสุด +125% แนวข้อสอบคัดแยกคะแนนระดับท็อป</li>
+          </ul>
+        </div>
+        <div class="guide-step">
+          <div class="guide-step-title">4. การตรวจคำตอบด้วย SymPy &amp; ปุ่มยกเลิก</div>
+          <div>ทุกข้อที่ AI สร้างจะถูกส่งเข้า <strong>SymPy Verification Gate</strong> ตรวจความถูกต้องทางคณิตศาสตร์ 100% ก่อนแสดงผล ระหว่างสร้างสามารถดูโควตาได้ที่มุมบนขวา หรือกด <strong>ยกเลิกการสร้าง</strong> เพื่อหยุดทันที</div>
+        </div>
+      </div>
+
+      <!-- Tab 2: API Key Tutorial -->
+      <div id="guidePaneApi" class="guide-pane">
+        <div class="guide-step">
+          <div class="guide-step-title">Google Gemini (แนะนำ • มีโควตาฟรีทุกวัน)</div>
+          <ol>
+            <li>เข้าไปที่ <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> แล้วล็อกอินด้วยบัญชี Google</li>
+            <li>กดปุ่ม <strong>Create API Key</strong> จากนั้นคัดลอกคีย์ที่ได้ (ขึ้นต้นด้วย <code>AIza...</code>)</li>
+            <li>กดปุ่ม <code>API Keys</code> ด้านบนของเว็บ วางลงช่อง <code>GEMINI_API_KEY</code> แล้วกด <strong>บันทึก</strong></li>
+          </ol>
+        </div>
+        <div class="guide-step">
+          <div class="guide-step-title">OpenAI / Anthropic Claude / OpenRouter (แบบเติมเงิน)</div>
+          <ul>
+            <li><strong>OpenAI:</strong> ขอคีย์ที่ <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a> → ใส่ช่อง <code>OPENAI_API_KEY</code></li>
+            <li><strong>Anthropic Claude:</strong> ขอคีย์ที่ <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com/settings/keys</a> → ใส่ช่อง <code>ANTHROPIC_API_KEY</code></li>
+            <li><strong>OpenRouter (รวมหลายค่าย):</strong> ขอคีย์ที่ <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> → ใส่ช่อง <code>OPENROUTER_API_KEY</code></li>
+          </ul>
+        </div>
+        <div class="guide-step">
+          <div class="guide-step-title">Local Ollama (รันฟรีบนเครื่อง 100% ไม่ต้องใช้คีย์)</div>
+          <ol>
+            <li>ดาวน์โหลดและติดตั้งจาก <a href="https://ollama.com" target="_blank" rel="noopener">ollama.com</a></li>
+            <li>เปิด Terminal แล้วรันคำสั่ง <code>ollama pull qwen3.5:4b</code></li>
+            <li>เปิดโปรแกรม Ollama ทิ้งไว้ ระบบจะตรวจเจออัตโนมัติผ่าน <code>http://localhost:11434</code></li>
+          </ol>
+        </div>
+        <div style="margin-top:14px; display:flex; justify-content:flex-end;">
+          <button type="button" class="primary-pill-btn" onclick="closeGuideModal(); openKeysModal();">เปิดหน้าต่างใส่ API Keys ทันที</button>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- API Keys Modal -->
@@ -2303,6 +2511,31 @@
 
   function openKeysModal() { document.getElementById("keysModal").classList.add("open"); }
   function closeKeysModal() { document.getElementById("keysModal").classList.remove("open"); }
+
+  function openGuideModal(tab = "usage") {
+    switchGuideTab(tab);
+    document.getElementById("guideModal").classList.add("open");
+  }
+
+  function closeGuideModal() {
+    document.getElementById("guideModal").classList.remove("open");
+  }
+
+  function switchGuideTab(tab) {
+    const isUsage = tab !== "apikey";
+    document.getElementById("guideTabUsage").classList.toggle("active", isUsage);
+    document.getElementById("guideTabApi").classList.toggle("active", !isUsage);
+    document.getElementById("guidePaneUsage").classList.toggle("active", isUsage);
+    document.getElementById("guidePaneApi").classList.toggle("active", !isUsage);
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeGuideModal();
+      closeKeysModal();
+      closePreviewModal();
+    }
+  });
 
   function resetToHome() {
     setGreetingDonutMode(false);
