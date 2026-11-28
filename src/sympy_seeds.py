@@ -58,34 +58,73 @@ def _seed_sets(rng: random.Random) -> MathSeed:
     return MathSeed("sets", desc, str(ans), code, suggested_stars=3)
 
 
-def _seed_logic(rng: random.Random) -> MathSeed:
-    # Always provide 4 sub-statements (ก, ข, ค, ง) so counts 0, 1, 2, 3, 4 map 1-to-1 to 5 MCQ choices
-    p_val = rng.choice([True, False])
-    q_val = rng.choice([True, False])
-    r_val = rng.choice([True, False])
+def _seed_logic(rng: random.Random, exclude: set[str] | None = None) -> MathSeed:
+    excl = exclude or set()
+    opts = [a for a in ("logic_truth_count", "logic_false_implication") if a not in excl] or [
+        "logic_truth_count",
+        "logic_false_implication",
+    ]
+    pick = rng.choice(opts)
+    if pick == "logic_truth_count":
+        p_val = rng.choice([True, False])
+        q_val = rng.choice([True, False])
+        r_val = rng.choice([True, False])
 
-    stmt1 = (not p_val) or q_val                 # p -> q
-    stmt2 = (p_val and (not r_val))              # p ^ ~r
-    stmt3 = (q_val == r_val)                     # q <-> r
-    stmt4 = (not (p_val or q_val)) or r_val      # (p v q) -> r
-    ans = sum([stmt1, stmt2, stmt3, stmt4])
+        stmt1 = (not p_val) or q_val                 # p -> q
+        stmt2 = (p_val and (not r_val))              # p ^ ~r
+        stmt3 = (q_val == r_val)                     # q <-> r
+        stmt4 = (not (p_val or q_val)) or r_val      # (p v q) -> r
+        ans = sum([stmt1, stmt2, stmt3, stmt4])
 
-    p_th = "จริง" if p_val else "เท็จ"
-    q_th = "จริง" if q_val else "เท็จ"
-    r_th = "จริง" if r_val else "เท็จ"
+        p_th = "จริง" if p_val else "เท็จ"
+        q_th = "จริง" if q_val else "เท็จ"
+        r_th = "จริง" if r_val else "เท็จ"
+        code = (
+            f"p, q, r = {p_val}, {q_val}, {r_val}\n"
+            f"stmts = [(not p) or q, p and (not r), q == r, (not (p or q)) or r]\n"
+            f"ANSWER = sp.Integer(sum(1 for s in stmts if s))\n"
+            f"assert 0 <= ANSWER <= 4"
+        )
+        desc = (
+            f"กำหนดให้ประพจน์ $p, q, r$ มีค่าความจริงเป็น {p_th}, {q_th}, {r_th} ตามลำดับ "
+            f"พิจารณาข้อความ 4 ข้อต่อไปนี้: (ก) $p \\rightarrow q$, (ข) $p \\land \\sim r$, "
+            f"(ค) $q \\leftrightarrow r$, (ง) $(p \\lor q) \\rightarrow r$ "
+            f"-> ถามว่ามีข้อความที่มีค่าความจริงเป็น “จริง” กี่ข้อ (ใช้ตัวเลือก 0, 1, 2, 3, 4 เท่านั้น; คำตอบแน่นอน = {ans})"
+        )
+        return MathSeed("logic", desc, str(ans), code, suggested_stars=3, archetype_id=pick)
+
+    # Archetype 2: Deduce truth values from a compound false implication (p ^ ~q) -> (r v s) == F
+    p_v, q_v, r_v, s_v = True, False, False, False
+    flip = rng.choice([True, False])
+    stmts_expr = (
+        "[(not p) or r, q == s, (p and (not q)) == (not r), (r or q) or (not s)]"
+        if flip
+        else "[p and s, (not q) or r, q == r, (p or r) and (not s)]"
+    )
+    stmts_th = (
+        "(ก) $\\sim p \\lor r$, (ข) $q \\leftrightarrow s$, (ค) $(p \\land \\sim q) \\leftrightarrow \\sim r$, (ง) $(r \\lor q) \\lor \\sim s$"
+        if flip
+        else "(ก) $p \\land s$, (ข) $\\sim q \\lor r$, (ค) $q \\leftrightarrow r$, (ง) $(p \\lor r) \\land \\sim s$"
+    )
+    vals = (
+        [(not p_v) or r_v, q_v == s_v, (p_v and (not q_v)) == (not r_v), (r_v or q_v) or (not s_v)]
+        if flip
+        else [p_v and s_v, (not q_v) or r_v, q_v == r_v, (p_v or r_v) and (not s_v)]
+    )
+    ans = sum(1 for v in vals if v)
     code = (
-        f"p, q, r = {p_val}, {q_val}, {r_val}\n"
-        f"stmts = [(not p) or q, p and (not r), q == r, (not (p or q)) or r]\n"
-        f"ANSWER = sp.Integer(sum(1 for s in stmts if s))\n"
+        f"p, q, r, s = True, False, False, False\n"
+        f"assert not ((not (p and (not q))) or (r or s))\n"
+        f"stmts = {stmts_expr}\n"
+        f"ANSWER = sp.Integer(sum(1 for x in stmts if x))\n"
         f"assert 0 <= ANSWER <= 4"
     )
     desc = (
-        f"กำหนดให้ประพจน์ $p, q, r$ มีค่าความจริงเป็น {p_th}, {q_th}, {r_th} ตามลำดับ "
-        f"พิจารณาข้อความ 4 ข้อต่อไปนี้: (ก) $p \\rightarrow q$, (ข) $p \\land \\sim r$, "
-        f"(ค) $q \\leftrightarrow r$, (ง) $(p \\lor q) \\rightarrow r$ "
-        f"-> ถามว่ามีข้อความที่มีค่าความจริงเป็น “จริง” กี่ข้อ (ใช้ตัวเลือก 0, 1, 2, 3, 4 เท่านั้น; คำตอบแน่นอน = {ans})"
+        f"กำหนดให้ประพจน์ $(p \\land \\sim q) \\rightarrow (r \\lor s)$ มีค่าความจริงเป็นเท็จ "
+        f"พิจารณาข้อความ 4 ข้อต่อไปนี้: {stmts_th} "
+        f"-> ถามว่ามีข้อความที่มีค่าความจริงเป็น “จริง” กี่ข้อ (ใช้ตัวเลือก 0, 1, 2, 3, 4 เท่านั้น; คำตอบแน่นอน = {ans}, 3-4 ดาว)"
     )
-    return MathSeed("logic", desc, str(ans), code, suggested_stars=2)
+    return MathSeed("logic", desc, str(ans), code, suggested_stars=4, archetype_id=pick)
 
 
 def _seed_real_numbers(rng: random.Random) -> MathSeed:
@@ -268,25 +307,50 @@ def _seed_trigonometry(rng: random.Random, exclude: set[str] | None = None) -> M
     return MathSeed("trigonometry", desc, str(ans), code, suggested_stars=3, archetype_id=pick)
 
 
-def _seed_complex_numbers(rng: random.Random) -> MathSeed:
-    # |z1^n / z2^m| with Pythagorean triples so modulus is exact integer
-    triples = [(3, 4, 5), (6, 8, 10), (5, 12, 13)]
-    a1, b1, r1 = rng.choice(triples)
-    a2, b2, r2 = (3, 4, 5)
-    n_pow = rng.choice([2, 3])
-    # Ensure exact integer: use (r1^n_pow) / r2 when divisible, else |z1^n_pow * conj(z2)|
-    ans = (r1**n_pow) * r2
+def _seed_complex_numbers(rng: random.Random, exclude: set[str] | None = None) -> MathSeed:
+    excl = exclude or set()
+    opts = [a for a in ("complex_modulus_prod", "complex_conjugate_poly") if a not in excl] or [
+        "complex_modulus_prod",
+        "complex_conjugate_poly",
+    ]
+    pick = rng.choice(opts)
+    if pick == "complex_modulus_prod":
+        triples = [(3, 4, 5), (6, 8, 10), (5, 12, 13), (8, 15, 17)]
+        a1, b1, r1 = rng.choice(triples)
+        a2, b2, r2 = rng.choice([(3, 4, 5), (4, 3, 5), (6, 8, 10)])
+        n_pow = rng.choice([2, 3])
+        ans = (r1**n_pow) * r2
+        code = (
+            f"z1 = {a1} + {b1}*sp.I\n"
+            f"z2 = {a2} - {b2}*sp.I\n"
+            f"ANSWER = sp.Abs(z1**{n_pow} * sp.conjugate(z2))\n"
+            f"assert ANSWER > 0"
+        )
+        desc = (
+            f"กำหนดจำนวนเชิงซ้อน $z_1 = {a1} + {b1}i$ และ $z_2 = {a2} - {b2}i$ "
+            f"จงหาค่าของ $|z_1^{{{n_pow}}} \\cdot \\overline{{z_2}}|$ "
+            f"(ใช้สัญลักษณ์ $\\overline{{z_2}}$ เท่านั้น ห้ามใช้ conj หรือ bar; คำตอบแน่นอน = {ans}, 3 ดาว)"
+        )
+        return MathSeed("complex_numbers", desc, str(ans), code, suggested_stars=3, archetype_id=pick)
+
+    # Archetype 2: Real-coefficient quadratic with complex root p + qi -> find b - a > 0
+    p = rng.randint(2, 6)
+    q = rng.randint(2, 5)
+    a_coef = -2 * p
+    b_coef = p**2 + q**2
+    ans = b_coef - a_coef
     code = (
-        f"z1 = {a1} + {b1}*sp.I\n"
-        f"z2 = {a2} - {b2}*sp.I\n"
-        f"ANSWER = sp.Abs(z1**{n_pow} * sp.conjugate(z2))\n"
-        f"assert ANSWER > 0"
+        f"p, q = sp.Integer({p}), sp.Integer({q})\n"
+        f"a = -2 * p\n"
+        f"b = p**2 + q**2\n"
+        f"assert b - a > 0\n"
+        f"ANSWER = b - a"
     )
     desc = (
-        f"กำหนดจำนวนเชิงซ้อน z_1 = {a1} + {b1}i และ z_2 = {a2} - {b2}i "
-        f"จงหาค่าของ $|z_1^{{{n_pow}}} \\cdot \\overline{{z_2}}|$ (คำตอบแน่นอน = {ans}, ระดับความยาก 2-3 ดาว)"
+        f"กำหนดให้จำนวนเชิงซ้อน $z = {p} + {q}i$ เป็นคำตอบหนึ่งของสมการพหุนาม $x^2 + ax + b = 0$ "
+        f"เมื่อ $a, b$ เป็นจำนวนจริง จงหาค่าของ $b - a$ (ใช้ทฤษฎีรากสังยุค; คำตอบแน่นอน = {ans}, 3-4 ดาว)"
     )
-    return MathSeed("complex_numbers", desc, str(ans), code, suggested_stars=2)
+    return MathSeed("complex_numbers", desc, str(ans), code, suggested_stars=4, archetype_id=pick)
 
 
 def _seed_matrices(rng: random.Random) -> MathSeed:
@@ -439,29 +503,58 @@ def _seed_vectors_3d(rng: random.Random) -> MathSeed:
     raise RuntimeError("Failed to generate non-degenerate 3D vector seed")
 
 
-def _seed_statistics(rng: random.Random) -> MathSeed:
-    a = rng.randint(4, 10)
-    b = a + rng.randint(2, 5)
-    x_true = b + rng.randint(2, 5)
-    d = x_true + rng.randint(2, 5)
-    base_e = d + rng.randint(2, 6)
-    rem = (a + b + x_true + d + base_e) % 5
-    e = base_e + ((5 - rem) % 5)
-    mean_val = (a + b + x_true + d + e) // 5
+def _seed_statistics(rng: random.Random, exclude: set[str] | None = None) -> MathSeed:
+    excl = exclude or set()
+    opts = [a for a in ("stat_sorted_mean", "stat_weighted_mean") if a not in excl] or [
+        "stat_sorted_mean",
+        "stat_weighted_mean",
+    ]
+    pick = rng.choice(opts)
+    if pick == "stat_sorted_mean":
+        a = rng.randint(4, 10)
+        b = a + rng.randint(2, 5)
+        x_true = b + rng.randint(2, 5)
+        d = x_true + rng.randint(2, 5)
+        base_e = d + rng.randint(2, 6)
+        rem = (a + b + x_true + d + base_e) % 5
+        e = base_e + ((5 - rem) % 5)
+        mean_val = (a + b + x_true + d + e) // 5
 
+        code = (
+            f"x = sp.Symbol('x')\n"
+            f"data = [{a}, {b}, x, {d}, {e}]\n"
+            f"sol = sp.solve(sp.Eq(sum(data) / sp.Integer(5), {mean_val}), x)[0]\n"
+            f"assert {b} <= sol <= {d}\n"
+            f"ANSWER = sol"
+        )
+        desc = (
+            f"ข้อมูล 5 จำนวนเรียงจากน้อยไปมากคือ {a}, {b}, x, {d}, {e} "
+            f"ถ้าค่าเฉลี่ยเลขคณิตเท่ากับ {mean_val} จงหาค่าของ x (ห้ามกำหนดมัธยฐานขัดแย้งกับค่าเฉลี่ย; "
+            f"คำตอบแน่นอน = {x_true}, คงลำดับ {b} <= {x_true} <= {d})"
+        )
+        return MathSeed("statistics", desc, str(x_true), code, suggested_stars=3, archetype_id=pick)
+
+    # Archetype 2: Combined/Weighted mean of two groups (classic IPST A-Level statistics)
+    n1 = rng.choice([20, 25, 30])
+    n2 = rng.choice([10, 15, 20])
+    m1 = rng.randint(55, 72)
+    m2 = m1 + rng.choice([6, 9, 12, 15])
+    # Ensure combined mean is clean integer or 1-decimal
+    total_n = n1 + n2
+    total_sum = n1 * m1 + n2 * m2
+    combined = sp.Rational(total_sum, total_n)
+    ans_str = str(int(combined)) if combined.q == 1 else f"{float(combined):.2f}".rstrip("0").rstrip(".")
     code = (
-        f"x = sp.Symbol('x')\n"
-        f"data = [{a}, {b}, x, {d}, {e}]\n"
-        f"sol = sp.solve(sp.Eq(sum(data) / sp.Integer(5), {mean_val}), x)[0]\n"
-        f"assert {b} <= sol <= {d}\n"
-        f"ANSWER = sol"
+        f"n1, n2, m1, m2 = sp.Integer({n1}), sp.Integer({n2}), sp.Integer({m1}), sp.Integer({m2})\n"
+        f"ANSWER = (n1*m1 + n2*m2) / (n1 + n2)\n"
+        f"assert ANSWER > 0"
     )
     desc = (
-        f"ข้อมูล 5 จำนวนเรียงจากน้อยไปมากคือ {a}, {b}, x, {d}, {e} "
-        f"ถ้าค่าเฉลี่ยเลขคณิตเท่ากับ {mean_val} จงหาค่าของ x (ห้ามกำหนดมัธยฐานขัดแย้งกับค่าเฉลี่ย; "
-        f"คำตอบแน่นอน = {x_true}, คงลำดับ {b} <= {x_true} <= {d})"
+        f"นักเรียนห้อง ก จำนวน {n1} คน มีคะแนนสอบเฉลี่ย {m1} คะแนน "
+        f"และห้อง ข จำนวน {n2} คน มีคะแนนสอบเฉลี่ย {m2} คะแนน "
+        f"จงหาคะแนนสอบเฉลี่ยรวมของนักเรียนทั้งสองห้อง (คำตอบแน่นอน = {ans_str}, 3 ดาว)"
     )
-    return MathSeed("statistics", desc, str(x_true), code, suggested_stars=2)
+    return MathSeed("statistics", desc, ans_str, code, suggested_stars=3, archetype_id=pick)
 
 
 def _seed_prob_distributions(rng: random.Random) -> MathSeed:
@@ -485,22 +578,46 @@ def _seed_prob_distributions(rng: random.Random) -> MathSeed:
     return MathSeed("prob_distributions", desc, ans_str, code, suggested_stars=3)
 
 
-def _seed_counting(rng: random.Random) -> MathSeed:
-    men = rng.randint(5, 7)
-    women = rng.randint(4, 6)
-    pick_m = rng.randint(2, 3)
-    pick_w = rng.randint(2, 3)
-    ans = int(sp.binomial(men, pick_m) * sp.binomial(women, pick_w))
+def _seed_counting(rng: random.Random, exclude: set[str] | None = None) -> MathSeed:
+    excl = exclude or set()
+    opts = [a for a in ("count_committee", "count_binomial_coeff") if a not in excl] or [
+        "count_committee",
+        "count_binomial_coeff",
+    ]
+    pick = rng.choice(opts)
+    if pick == "count_committee":
+        men = rng.randint(5, 7)
+        women = rng.randint(4, 6)
+        pick_m = rng.randint(2, 3)
+        pick_w = rng.randint(2, 3)
+        ans = int(sp.binomial(men, pick_m) * sp.binomial(women, pick_w))
+        code = (
+            f"men, women, pm, pw = {men}, {women}, {pick_m}, {pick_w}\n"
+            f"assert 0 <= pm <= men and 0 <= pw <= women\n"
+            f"ANSWER = sp.binomial(men, pm) * sp.binomial(women, pw)"
+        )
+        desc = (
+            f"มีผู้สมัครชาย {men} คน และหญิง {women} คน ต้องการคัดเลือกคณะกรรมการ {pick_m + pick_w} คน "
+            f"โดยต้องมีชาย {pick_m} คน และหญิง {pick_w} คน จะมีวิธีเลือกได้ทั้งหมดกี่วิธี (คำตอบแน่นอน = {ans})"
+        )
+        return MathSeed("counting", desc, str(ans), code, suggested_stars=3, archetype_id=pick)
+
+    # Archetype 2: Binomial theorem coefficient of x^k in (a*x + b)^n
+    n = rng.choice([5, 6, 7])
+    k = rng.choice([2, 3])
+    a = rng.choice([2, 3])
+    b = rng.choice([1, 2])
+    ans = int(sp.binomial(n, k) * (a**k) * (b ** (n - k)))
     code = (
-        f"men, women, pm, pw = {men}, {women}, {pick_m}, {pick_w}\n"
-        f"assert 0 <= pm <= men and 0 <= pw <= women\n"
-        f"ANSWER = sp.binomial(men, pm) * sp.binomial(women, pw)"
+        f"n, k, a, b = {n}, {k}, {a}, {b}\n"
+        f"ANSWER = sp.binomial(n, k) * (a**k) * (b**(n - k))\n"
+        f"assert ANSWER > 0"
     )
     desc = (
-        f"มีผู้สมัครชาย {men} คน และหญิง {women} คน ต้องการคัดเลือกคณะกรรมการ {pick_m + pick_w} คน "
-        f"โดยต้องมีชาย {pick_m} คน และหญิง {pick_w} คน จะมีวิธีเลือกได้ทั้งหมดกี่วิธี (คำตอบแน่นอน = {ans})"
+        f"จงหาสัมประสิทธิ์ของพจน์ $x^{k}$ จากการกระจาย $({a}x + {b})^{n}$ "
+        f"(ใช้ทฤษฎีบททวินาม; คำตอบแน่นอน = {ans}, 3 ดาว)"
     )
-    return MathSeed("counting", desc, str(ans), code, suggested_stars=2)
+    return MathSeed("counting", desc, str(ans), code, suggested_stars=3, archetype_id=pick)
 
 
 def _seed_probability(rng: random.Random) -> MathSeed:
@@ -620,8 +737,9 @@ def escalate_seed_for_level(base: MathSeed, difficulty_level: int, rng: random.R
         return base
 
     is_int = bool(base_expr.is_integer)
-    k_ref = "k" if base_val >= 0 else "|k|"
-    k_sympy = "_k1" if base_val >= 0 else "sp.Abs(_k1)"
+    # Use neutral symbol 'M' (NEVER 'k', which collides with parameter k in piecewise functions!)
+    k_ref = "M" if base_val >= 0 else "|M|"
+    k_sympy = "_m1" if base_val >= 0 else "sp.Abs(_m1)"
     k_num = base_expr if base_val >= 0 else sp.Abs(base_expr)
     stars = 4 if difficulty_level == 2 else 5
     lvl_tag = "Level 2 (+50%)" if difficulty_level == 2 else "Level 3 (PAT1-Elite)"
@@ -632,7 +750,7 @@ def escalate_seed_for_level(base: MathSeed, difficulty_level: int, rng: random.R
 
     for bridge in bridges:
         if bridge == "series_sum" and is_int and abs(base_val) <= 60:
-            # Cross-chapter bridge: Arithmetic series S_n with a_1 = k (or |k|) and common diff d
+            # Cross-chapter bridge: Arithmetic series S_n with a_1 = M (or |M|) and common diff d
             n_terms = rng.choice([4, 5, 6] if difficulty_level == 2 else [6, 8, 10])
             d_step = rng.randint(2, 5 if difficulty_level == 2 else 9)
             val_expr = sp.simplify(sp.Rational(n_terms, 2) * (2 * k_num + (n_terms - 1) * d_step))
@@ -641,31 +759,29 @@ def escalate_seed_for_level(base: MathSeed, difficulty_level: int, rng: random.R
                 ans_str = str(int(val_expr))
                 code = (
                     f"{base.sympy_code}\n"
-                    f"_k1 = ANSWER\n"
+                    f"_m1 = ANSWER\n"
                     f"ANSWER = sp.simplify(sp.Rational({n_terms}, 2) * (2*({k_sympy}) + ({n_terms} - 1)*{d_step}))\n"
                     f"assert ANSWER >= 0"
                 )
                 desc = (
                     f"[{lvl_tag} — บูรณาการข้ามบทกับอนุกรมเลขคณิต (ห้ามเขียนคำว่า 'ขั้นที่ 1/2' ในตัวโจทย์)]\n"
-                    f"  เงื่อนไขหลัก (หาค่า k): {base.params_description_th}\n"
+                    f"  เงื่อนไขหลัก (ให้ M แทนคำตอบของเงื่อนไขนี้ทั้งหมด): {base.params_description_th}\n"
                     f"  เงื่อนไขเชื่อมโยง: กำหนดลำดับเลขคณิตมีพจน์แรกเท่ากับ ${k_ref}$ และผลต่างร่วม $d = {d_step}$ "
                     f"จงหาผลบวก {n_terms} พจน์แรกของลำดับเลขคณิตนี้ (คำตอบสุดท้ายแน่นอน = {ans_str}, {stars} ดาว)"
                 )
                 return MathSeed(base.chapter_id, desc, ans_str, code, suggested_stars=stars, archetype_id=base.archetype_id)
 
         if bridge == "vieta_roots" and is_int and abs(base_val) <= 30:
-            # Cross-chapter bridge: Vieta's formula r1^2 + r2^2 = (k + p)^2 - 2q
             p_add = rng.randint(2, 6 if difficulty_level == 2 else 11)
             q_prod = rng.randint(3, 9)
             val_expr = sp.simplify((k_num + p_add) ** 2 - 2 * q_prod)
             val_f = float(sp.N(val_expr))
-            # Ensure real distinct roots: discriminant (k+p)^2 - 4q > 0
             disc = float(sp.N((k_num + p_add) ** 2 - 4 * q_prod))
             if disc > 0 and 0 <= val_f <= 9000:
                 ans_str = str(int(val_expr))
                 code = (
                     f"{base.sympy_code}\n"
-                    f"_k1 = ANSWER\n"
+                    f"_m1 = ANSWER\n"
                     f"_s = ({k_sympy}) + {p_add}\n"
                     f"assert _s**2 - 4*{q_prod} > 0\n"
                     f"ANSWER = sp.simplify(_s**2 - 2*{q_prod})\n"
@@ -673,14 +789,13 @@ def escalate_seed_for_level(base: MathSeed, difficulty_level: int, rng: random.R
                 )
                 desc = (
                     f"[{lvl_tag} — บูรณาการข้ามบทกับพหุนามและรากสมการกำลังสอง (ห้ามเขียนคำว่า 'ขั้นที่ 1/2' ในตัวโจทย์)]\n"
-                    f"  เงื่อนไขหลัก (หาค่า k): {base.params_description_th}\n"
+                    f"  เงื่อนไขหลัก (ให้ M แทนคำตอบของเงื่อนไขนี้ทั้งหมด): {base.params_description_th}\n"
                     f"  เงื่อนไขเชื่อมโยง: ถ้า $r_1, r_2$ เป็นคำตอบของสมการ $t^2 - ({k_ref} + {p_add})t + {q_prod} = 0$ "
                     f"จงหาค่าของ $r_1^2 + r_2^2$ (คำตอบสุดท้ายแน่นอน = {ans_str}, {stars} ดาว)"
                 )
                 return MathSeed(base.chapter_id, desc, ans_str, code, suggested_stars=stars, archetype_id=base.archetype_id)
 
         if bridge == "func_eval" and is_int and abs(base_val) <= 35:
-            # Cross-chapter bridge: Evaluate quadratic/cubic function g(k) or g'(k)
             a_c = rng.choice([2, 3])
             b_c = rng.randint(1, 5)
             c_c = rng.randint(4, 15)
@@ -690,14 +805,14 @@ def escalate_seed_for_level(base: MathSeed, difficulty_level: int, rng: random.R
                 ans_str = str(int(val_expr))
                 code = (
                     f"{base.sympy_code}\n"
-                    f"_k1 = ANSWER\n"
-                    f"_kv = {k_sympy}\n"
-                    f"ANSWER = sp.simplify({a_c}*(_kv**2) + {b_c}*_kv + {c_c})\n"
+                    f"_m1 = ANSWER\n"
+                    f"_mv = {k_sympy}\n"
+                    f"ANSWER = sp.simplify({a_c}*(_mv**2) + {b_c}*_mv + {c_c})\n"
                     f"assert ANSWER >= 0"
                 )
                 desc = (
                     f"[{lvl_tag} — บูรณาการข้ามบทกับฟังก์ชัน (ห้ามเขียนคำว่า 'ขั้นที่ 1/2' ในตัวโจทย์)]\n"
-                    f"  เงื่อนไขหลัก (หาค่า k): {base.params_description_th}\n"
+                    f"  เงื่อนไขหลัก (ให้ M แทนคำตอบของเงื่อนไขนี้ทั้งหมด): {base.params_description_th}\n"
                     f"  เงื่อนไขเชื่อมโยง: กำหนดฟังก์ชัน $g(x) = {a_c}x^2 + {b_c}x + {c_c}$ "
                     f"จงหาค่าของ $g({k_ref})$ (คำตอบสุดท้ายแน่นอน = {ans_str}, {stars} ดาว)"
                 )
@@ -712,13 +827,13 @@ def escalate_seed_for_level(base: MathSeed, difficulty_level: int, rng: random.R
                 ans_str = str(int(val_expr)) if val_expr.is_integer else f"{val_f:.2f}".rstrip("0").rstrip(".")
                 code = (
                     f"{base.sympy_code}\n"
-                    f"_k1 = ANSWER\n"
+                    f"_m1 = ANSWER\n"
                     f"ANSWER = sp.simplify({m_coef}*({k_sympy}) + {c_add})\n"
                     f"assert ANSWER >= 0"
                 )
                 desc = (
                     f"[{lvl_tag} — เชื่อมโยงเงื่อนไขต่อยอด (ห้ามเขียนคำว่า 'ขั้นที่ 1/2' ในตัวโจทย์)]\n"
-                    f"  เงื่อนไขหลัก (หาค่า k): {base.params_description_th}\n"
+                    f"  เงื่อนไขหลัก (ให้ M แทนคำตอบของเงื่อนไขนี้ทั้งหมด): {base.params_description_th}\n"
                     f"  เป้าหมายปลายทาง: จงหาค่าของ ${m_coef}{k_ref} + {c_add}$ "
                     f"(คำตอบสุดท้ายแน่นอน = {ans_str}, {stars} ดาว)"
                 )
@@ -806,20 +921,17 @@ def build_deterministic_mcq_choices(
         ans_i = int(round(ans_val))
         mag = max(1, abs(ans_i))
         step = 1 if mag < 20 else (2 if mag < 60 else (5 if mag < 200 else max(10, round(mag * 0.05 / 5) * 5)))
-        raw_cands = [
-            ans_i - 2 * step,
-            ans_i - step,
-            ans_i + step,
-            ans_i + 2 * step,
-            -ans_i,
-            ans_i + 3 * step,
-            ans_i - 3 * step,
-            ans_i + 4 * step,
-            ans_i + 5 * step,
-        ]
-        r.shuffle(raw_cands)
-        for c in raw_cands:
-            _try_add(float(c))
+        # Uniform random target position 0..4 (eliminates Choice-3 bias while keeping choices sorted ascending!)
+        max_below = 4 if (not non_neg or ans_i >= 4 * step) else max(0, int(ans_i // step))
+        target_pos = r.randint(0, min(4, max_below))
+        for k_below in range(1, target_pos + 1):
+            _try_add(float(ans_i - k_below * step))
+        for k_above in range(1, (4 - target_pos) + 1):
+            _try_add(float(ans_i + k_above * step))
+        extra = 5
+        while len(distractors) < 4:
+            _try_add(float(ans_i + extra * step))
+            extra += 1
             if len(distractors) == 4:
                 break
         k = 1

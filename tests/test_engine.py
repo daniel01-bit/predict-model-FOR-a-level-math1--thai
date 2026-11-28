@@ -410,3 +410,39 @@ def test_global_sympy_assertions_block_underdetermined_infinite_and_invalid_doma
         reg.register(q1, "analytic_geometry", "conics")
         assert reg.check_duplicate(q_exact) is not None  # exact clone blocked!
         assert reg.check_duplicate(q_similar) is None     # conceptually similar with different context/numbers allowed!
+
+        # NUM-normalized structural dedup inside same exam must block committee clones (e.g. Q18 vs Q22)
+        c1 = "มีผู้สมัครชาย 7 คน และหญิง 5 คน ต้องการคัดเลือกคณะกรรมการ 5 คน โดยต้องมีชาย 3 คน และหญิง 2 คน จะมีวิธีเลือกได้ทั้งหมดกี่วิธี"
+        c2 = "มีผู้สมัครชาย 6 คน และหญิง 4 คน ต้องการคัดเลือกคณะกรรมการ 5 คน โดยต้องมีชาย 3 คน และหญิง 2 คน จะมีวิธีเลือกได้ทั้งหมดกี่วิธี"
+        assert reg.check_duplicate(c2, session_stems=[c1]) is not None
+
+        # Multi-archetype counting, statistics, complex_numbers & logic seeds must produce distinct archetypes when excluded
+        import random
+        from src.sympy_seeds import build_deterministic_mcq_choices, generate_verified_seed
+
+        for ch_name in ("counting", "statistics", "complex_numbers", "logic"):
+            excl: set[str] = set()
+            s1 = generate_verified_seed(ch_name, seed=1, exclude_archetypes=excl)
+            assert s1 is not None and s1.archetype_id
+            excl.add(s1.archetype_id)
+            s2 = generate_verified_seed(ch_name, seed=2, exclude_archetypes=excl)
+            assert s2 is not None and s2.archetype_id != s1.archetype_id
+
+        # Uniform MCQ choice position distribution (no Choice-3 bias!)
+        pos_counts = Counter(
+            build_deterministic_mcq_choices("42", "calculus", rng=random.Random(i))[1]
+            for i in range(100)
+        )
+        assert set(pos_counts.keys()) == {"1", "2", "3", "4", "5"}
+        assert max(pos_counts.values()) < 38
+
+        # Valid math domain explanation ("ไม่สอดคล้องกับเงื่อนไขโดเมน") must NOT trigger false red-flag rejection!
+        valid_log_sol = verify_generated_question(
+            stem_latex="จงหาค่า $x$ ที่สอดคล้อง $\\log_2(x - 1) + \\log_2(x - 3) = 3$",
+            question_format=QuestionFormat.NUMERIC,
+            choices_latex=[],
+            expected_answer="5",
+            sympy_code="x = sp.Symbol('x', real=True)\nsols = sp.solve(sp.Eq((x-1)*(x-3), 8), x)\nvalid = [s for s in sols if s > 3]\nassert len(valid) == 1\nANSWER = valid[0]",
+            solution_steps_th="ได้ $x = 5$ หรือ $x = -1$ แต่ $x = -1$ ไม่สอดคล้องกับเงื่อนไขหลังลอการิทึม จึงตอบ $5$",
+        )
+        assert valid_log_sol.passed is True

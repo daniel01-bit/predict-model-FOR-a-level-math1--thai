@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+import shutil
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -62,8 +63,12 @@ def find_headless_browser() -> Path:
     for path in BROWSER_CANDIDATES:
         if path.exists():
             return path
+    for binary in ("chromium", "chromium-browser", "google-chrome", "msedge"):
+        found = shutil.which(binary)
+        if found:
+            return Path(found)
     raise RuntimeError(
-        "No Chromium/Edge browser found for PDF rendering. Install Microsoft Edge or Google Chrome."
+        "No Chromium/Edge browser found for PDF rendering. Install Microsoft Edge, Google Chrome, or chromium."
     )
 
 
@@ -576,7 +581,7 @@ def html_to_pdf(html_content: str, output_pdf: Path, timeout_seconds: float = 75
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--no-pdf-header-footer",
-                "--virtual-time-budget=2500",
+                "--virtual-time-budget=4500",
                 f"--print-to-pdf={output_pdf.resolve()}",
                 html_path.resolve().as_uri(),
             ]

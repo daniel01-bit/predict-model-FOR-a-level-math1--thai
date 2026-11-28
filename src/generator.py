@@ -485,7 +485,7 @@ def generate_verified_slot(
                     prompt=prompt + retry_hint,
                     schema_cls=GeneratedQuestionDraft,
                     temperature=0.45 if attempt == 0 else 0.15,
-                    thinking_budget=diff_prof["thinking_budget"] if attempt == 0 else 512,
+                    thinking_budget=diff_prof["thinking_budget"] if attempt == 0 else min(384, max(256, diff_prof["thinking_budget"])),
                     cancel_event=cancel_event,
                 )
             )
@@ -536,6 +536,26 @@ def generate_verified_slot(
             session_stems=session_stems,
             check_generated_history=True,
         )
+        if not ver.passed and seed_obj is not None and provider != "ollama":
+            # Neuro-Symbolic Fallback: if LLM's sympy_code had a syntax/runtime slip but stem preserved seed numbers,
+            # verify using the pre-verified seed_obj.sympy_code before wasting a slow retry!
+            stem_ok, _ = verify_seed_numbers_in_stem(seed_obj, draft.stem_latex)
+            if stem_ok and draft.sympy_code.strip() != seed_obj.sympy_code.strip():
+                alt_draft = draft.model_copy(update={"sympy_code": seed_obj.sympy_code})
+                alt_ver = verify_generated_question(
+                    stem_latex=alt_draft.stem_latex,
+                    question_format=slot.question_format,
+                    choices_latex=alt_draft.choices_latex,
+                    expected_answer=alt_draft.answer,
+                    sympy_code=alt_draft.sympy_code,
+                    historical_stems=historical_stems,
+                    solution_steps_th=alt_draft.solution_steps_th,
+                    chapter_id=slot.chapter_id,
+                    session_stems=session_stems,
+                    check_generated_history=True,
+                )
+                if alt_ver.passed:
+                    draft, ver = alt_draft, alt_ver
         if ver.passed:
             # Skip redundant LLM Logic Audit on Local Ollama (SymPy + 5 Global Gates already enforce correctness)
             needs_llm_audit = (provider != "ollama") and ((seed_obj is None) or (attempt > 0))
@@ -692,6 +712,7 @@ def generate_verified_batch(
     spec_blocks = []
     ctxs = {}
     seeded_slots: set[int] = set()
+    seed_by_slot: dict[int, object] = {}
     batch_used = used_archetypes if used_archetypes is not None else set()
     for idx, slot in enumerate(batch_slots, start=1):
         ctx = _lookup_curriculum_context(slot.chapter_id, slot.sub_skill_id)
@@ -711,8 +732,14 @@ def generate_verified_batch(
         )
         if seed_obj is not None:
             seeded_slots.add(slot.slot_number)
+            seed_by_slot[slot.slot_number] = seed_obj
         _, div_hint = sample_diversity_directive(slot.chapter_id, used_archetypes=batch_used)
-        seed_hint = f" | SymPy-Seed (ใช้ตัวเลขนี้ได้ตรงๆ): {seed_obj.params_description_th}" if seed_obj else ""
+        seed_hint = (
+            f" | SymPy-Seed (ใช้ตัวเลขนี้ได้ตรงๆ): {seed_obj.params_description_th} "
+            f"| sympy_code_ref: {seed_obj.sympy_code.replace(chr(10), '; ')}"
+            if seed_obj
+            else ""
+        )
         spec_blocks.append(
             f"{idx}) ข้อที่ {slot.slot_number} | บท: {ctx['chapter_th']} ({slot.chapter_id}) | ทักษะ: {slot.sub_skill_id} "
             f"| บทเสริม: {slot.secondary_chapter or '-'} | รูปแบบ: {fmt_desc} | จุดหลอก: {', '.join(traps[:2])} "
@@ -774,6 +801,25 @@ def generate_verified_batch(
                 session_stems=list(batch_seen_stems),
                 check_generated_history=True,
             )
+            seed_ref = seed_by_slot.get(slot.slot_number)
+            if not ver.passed and seed_ref is not None:
+                stem_ok, _ = verify_seed_numbers_in_stem(seed_ref, draft.stem_latex)
+                if stem_ok and draft.sympy_code.strip() != seed_ref.sympy_code.strip():
+                    alt_draft = draft.model_copy(update={"sympy_code": seed_ref.sympy_code})
+                    alt_ver = verify_generated_question(
+                        stem_latex=alt_draft.stem_latex,
+                        question_format=slot.question_format,
+                        choices_latex=alt_draft.choices_latex,
+                        expected_answer=alt_draft.answer,
+                        sympy_code=alt_draft.sympy_code,
+                        historical_stems=historical_stems,
+                        solution_steps_th=alt_draft.solution_steps_th,
+                        chapter_id=slot.chapter_id,
+                        session_stems=list(batch_seen_stems),
+                        check_generated_history=True,
+                    )
+                    if alt_ver.passed:
+                        draft, ver = alt_draft, alt_ver
             if ver.passed:
                 batch_seen_stems.append(draft.stem_latex)
                 sympy_passed.append((slot, draft, ver))

@@ -1,5 +1,7 @@
 # Predict A-Level Math 1 — Neuro-Symbolic Exam Forecasting & Verified Mock Studio
 
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://predict-alevel-math1.streamlit.app/)
+
 <p align="center">
   <a href="#english">English</a> •
   <a href="#ภาษาไทย">ภาษาไทย</a> •
@@ -88,9 +90,11 @@ python -m pip install -r requirements.txt
 cp .env.example .env
 # Add GEMINI_API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY / OPENROUTER_API_KEY / OLLAMA_BASE_URL)
 
-# 2. Launch the AI Exam Studio Dashboard
+# 2. Launch the AI Exam Studio Dashboard (FastAPI or Streamlit)
 python -m src.server
 # Open http://127.0.0.1:8000 (or double-click run_dashboard.bat on Windows)
+# Or launch the Streamlit edition:
+streamlit run streamlit_app.py
 
 # 3. CLI Pipeline (optional)
 python -m src.pipeline backtest
@@ -195,6 +199,9 @@ predict-math1/
 ├── tests/                            # 28 automated unit, regression & PDF tests
 ├── web/
 │   └── index.html                    # 3-Theme AI Exam Studio UI + Live Quota HUD + π loader
+├── .streamlit/config.toml            # Dark Olive Streamlit theme config
+├── streamlit_app.py                  # Streamlit Community Cloud entrypoint (3 themes + PDF export)
+├── packages.txt                      # Linux Chromium + Thai fonts for Streamlit Cloud PDF export
 ├── .env.example
 ├── .gitignore
 ├── requirements.txt

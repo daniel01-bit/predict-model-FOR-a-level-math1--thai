@@ -640,6 +640,8 @@ def generate_structured_json(
                         raise
                 check_cancelled(cancel_event)
                 record_request_usage("gemini", model)
+                if _GEMINI_PACE_SECONDS > 1.0:
+                    _GEMINI_PACE_SECONDS = max(1.0, _GEMINI_PACE_SECONDS - 0.5)
                 return schema_cls.model_validate_json(resp.text)
             except JobCancelledError:
                 raise

@@ -11,6 +11,7 @@ whitespace tokenization fails on unspaced Thai sentences.
 
 from __future__ import annotations
 
+from difflib import SequenceMatcher
 import hashlib
 import json
 import re
@@ -28,6 +29,22 @@ def normalize_stem_for_dedup(text: str) -> str:
     s = re.sub(r"\s+", "", s)
     s = s.replace("$", "").replace(",", "").replace(";", "")
     return s
+
+
+def normalize_math_structure(text: str) -> str:
+    """Replace all numeric literals with 'NUM' to catch same-template clones that only swap numbers."""
+    s = (text or "").lower().strip()
+    s = re.sub(r"\d+(?:\.\d+)?", "NUM", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def structural_similarity(stem_a: str, stem_b: str) -> float:
+    """Compute SequenceMatcher ratio on NUM-normalized problem templates (stdlib, zero extra deps)."""
+    na, nb = normalize_math_structure(stem_a), normalize_math_structure(stem_b)
+    if not na or not nb:
+        return 0.0
+    return SequenceMatcher(None, na, nb).ratio()
 
 
 def stem_fingerprint(text: str) -> str:
@@ -57,6 +74,7 @@ class GeneratedStemRegistry:
         self._lock = threading.Lock()
         self._fingerprints: set[str] = set()
         self._recent_grams: list[tuple[str, set[str]]] = []
+        self._recent_stems: list[str] = []
         self._loaded = False
 
     def _ensure_loaded_unlocked(self) -> None:
@@ -74,6 +92,7 @@ class GeneratedStemRegistry:
                 if stem:
                     self._fingerprints.add(fp)
                     self._recent_grams.append((fp, char_ngrams(stem)))
+                    self._recent_stems.append(stem)
             except Exception:
                 continue
 
@@ -81,14 +100,15 @@ class GeneratedStemRegistry:
         self,
         stem_latex: str,
         session_stems: list[str] | None = None,
-        exact_history_threshold: float = 0.82,
+        exact_history_threshold: float = 0.85,
         session_threshold: float = 0.72,
+        structural_session_threshold: float = 0.70,
     ) -> str | None:
-        """Return an error reason if stem is an exact/near-exact duplicate, else None."""
+        """Return an error reason if stem is an exact/near-exact or structural-template duplicate, else None."""
         fp = stem_fingerprint(stem_latex)
         grams = char_ngrams(stem_latex)
 
-        # 1) Check against questions already accepted in THIS exam session
+        # 1) Check against questions already accepted in THIS exam session (exact + char-5gram + NUM-structural)
         if session_stems:
             for prev in session_stems:
                 if stem_fingerprint(prev) == fp:
@@ -96,6 +116,12 @@ class GeneratedStemRegistry:
                 sim = thai_char_similarity(stem_latex, prev)
                 if sim >= session_threshold:
                     return f"Near-exact duplicate inside same exam (char-5gram={sim:.2f} >= {session_threshold})"
+                struct_sim = structural_similarity(stem_latex, prev)
+                if struct_sim >= structural_session_threshold:
+                    return (
+                        f"Same-template structural duplicate inside same exam "
+                        f"(NUM-normalized SequenceMatcher={struct_sim:.2f} >= {structural_session_threshold})"
+                    )
 
         # 2) Check against previously generated exams on disk (similar allowed, exact/clone forbidden)
         with self._lock:
@@ -120,8 +146,10 @@ class GeneratedStemRegistry:
                 return
             self._fingerprints.add(fp)
             self._recent_grams.append((fp, grams))
+            self._recent_stems.append(stem_latex)
             if len(self._recent_grams) > self.max_history:
                 self._recent_grams = self._recent_grams[-self.max_history :]
+                self._recent_stems = self._recent_stems[-self.max_history :]
             self.history_path.parent.mkdir(parents=True, exist_ok=True)
             rec = {"fp": fp, "chapter_id": chapter_id, "sub_skill_id": sub_skill_id, "stem_latex": stem_latex}
             with self.history_path.open("a", encoding="utf-8") as fh:
