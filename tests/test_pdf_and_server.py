@@ -376,6 +376,13 @@ def test_exam_style_guide_numeric_bounds_and_mcq_ascending_sort():
     assert sorted_c == ["-3", "0", r"$\frac{1}{2}$", "4", "12"]
     assert new_ans == "3"
 
+    # Universal MCQ answer index normalizer ('9' -> '4', 'ข้อ 2' -> '2', '\frac{1}{2}' -> '2')
+    from src.verifier import normalize_mcq_answer_index
+
+    assert normalize_mcq_answer_index("9", ["6", "7", "8", "9", "10"]) == "4"
+    assert normalize_mcq_answer_index("ข้อ 2", ["6", "7", "8", "9", "10"]) == "2"
+    assert normalize_mcq_answer_index(r"$\frac{1}{2}$", ["0", r"$\frac{1}{2}$", "1", "2", "3"]) == "2"
+
     # A-Level 61 NUMERIC bubble sheet rejects negative and > 9999.99
     ver_neg = verify_generated_question(
         stem_latex="กำหนดสมการ $x + 5 = 1$ จงหาค่า $x$",

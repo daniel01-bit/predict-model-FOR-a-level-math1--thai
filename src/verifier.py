@@ -294,7 +294,7 @@ def stem_jaccard_similarity(stem_a: str, stem_b: str) -> float:
     return len(a & b) / len(a | b)
 
 
-def run_sympy_code(sympy_code: str, timeout_seconds: float = 5.0) -> tuple[bool, str]:
+def run_sympy_code(sympy_code: str, timeout_seconds: float = 12.0) -> tuple[bool, str]:
     """Execute SymPy verification snippet in the persistent isolated worker."""
     return _SYMPY_WORKER.run(sympy_code, timeout_seconds=timeout_seconds)
 
@@ -479,12 +479,17 @@ _PROSE_LATEX_SYMBOL_MAP: tuple[tuple[str, str], ...] = (
 
 def clean_prose_latex_leaks(text: str) -> str:
     """Clean raw LaTeX text-mode macros & escaped punctuation ONLY outside $...$/$$...$$ math segments."""
-    if not text or "\\" not in text:
+    if not text:
         return text
     parts = re.split(r"(\$\$[\s\S]*?\$\$|\$[^$]+\$)", text)
     for i in range(0, len(parts), 2):
         seg = parts[i]
+        seg = re.sub(r"Sigma_\{([^{}]+)\}\^\{infinity\}", r"$\\sum_{\1}^{\\infty}$", seg)
+        seg = re.sub(r'"left\s*([^"]+?)\s*"right\{\}', r"\1", seg)
+        seg = re.sub(r"มุม\s*0\b", r"มุม $\\theta$", seg)
+        seg = re.sub(r"จำนวนจริง\s+ที่สอดคล้อง", r"จำนวนจริง $x$ ที่สอดคล้อง", seg)
         if "\\" not in seg:
+            parts[i] = seg
             continue
         for pat, repl in _PROSE_LATEX_SYMBOL_MAP:
             seg = re.sub(pat, repl, seg)
@@ -639,6 +644,43 @@ def sort_mcq_choices_ascending(choices_latex: list[str], answer: str) -> tuple[l
     return new_choices, new_ans
 
 
+def normalize_mcq_answer_index(answer: str, choices_latex: list[str]) -> str:
+    """Normalize MCQ answer formatting (e.g., 'ข้อ 4', '4.', or literal choice value '9') to '1'..'5'."""
+    raw = (answer or "").strip()
+    if raw in {"1", "2", "3", "4", "5"}:
+        return raw
+
+    # Handle Thai/English index prefixes like "ข้อ 4", "ตัวเลือกที่ 3", "(2)", "5."
+    m_idx = re.fullmatch(
+        r"(?:ข้อ(?:ที่)?|ตัวเลือก(?:ที่)?|choice|option)?\s*\(?\s*([1-5])\s*\)?\.?",
+        raw,
+        re.IGNORECASE,
+    )
+    if m_idx:
+        return m_idx.group(1)
+
+    # Handle LLM placing the mathematical value (e.g. '9' or '\frac{1}{2}') instead of index '1'-'5'
+    if len(choices_latex) == 5:
+        ans_num = _parse_numeric(raw)
+        if ans_num is not None:
+            hits = []
+            for idx, ch in enumerate(choices_latex, start=1):
+                ch_num = _parse_numeric(ch)
+                if ch_num is not None and _numbers_match(ans_num, ch_num, ch):
+                    hits.append(str(idx))
+            if len(hits) == 1:
+                return hits[0]
+        raw_clean = raw.replace("$", "").replace(",", "").strip()
+        text_hits = [
+            str(idx)
+            for idx, ch in enumerate(choices_latex, start=1)
+            if ch.replace("$", "").replace(",", "").strip() == raw_clean
+        ]
+        if len(text_hits) == 1:
+            return text_hits[0]
+    return raw
+
+
 def check_latex_and_choice_quality(
     stem_latex: str,
     question_format: QuestionFormat,
@@ -677,12 +719,17 @@ def check_latex_and_choice_quality(
             r"(?<!\\)\bightarrow\b",
             r"(?<!\\)\bext\{",
             r"(?<!\\)\bheta\b",
-            r"\\(arctan|arcsin|arccos|sin|cos|tan|ln|log)\(\s*\)",
+            r"\\?(arctan|arcsin|arccos|sin|cos|tan|ln|log)\(\s*\+?\s*\)",
             r"\\[\u0E00-\u0E7F]",
             r"\\n(?![a-zA-Z])",
             r"\bVIn\b",
             r"\bifa\b",
             r"\bifla\b",
+            r"\bifax\b",
+            r"\biffax\b",
+            r"(?<!\\)overline[a-zA-Z0-9]",
+            r"(?<!\\)\bbar\s+z\b",
+            r"\bp\s*=\s*\)",
             r"\\mathbf\{1\}",
             r"\\textquote(?:single|dbl|left|right|dblleft|dblright)\b",
             r"\\text(?:endash|emdash|ellipsis|degree|baht|bullet|backslash)\b",

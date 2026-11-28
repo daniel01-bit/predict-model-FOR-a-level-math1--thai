@@ -35,6 +35,7 @@ from src.sympy_seeds import (
     verify_seed_numbers_in_stem,
 )
 from src.verifier import (
+    normalize_mcq_answer_index,
     sanitize_choice_text,
     sanitize_latex_text,
     sort_mcq_choices_ascending,
@@ -160,10 +161,17 @@ class LogicAuditBatch(BaseModel):
 
 
 def _sanitize_draft(draft: "GeneratedQuestionDraft") -> "GeneratedQuestionDraft":
+    cleaned_choices = [sanitize_choice_text(c) for c in draft.choices_latex]
+    cleaned_answer = (
+        normalize_mcq_answer_index(draft.answer, cleaned_choices)
+        if len(cleaned_choices) == 5
+        else draft.answer.strip()
+    )
     return draft.model_copy(
         update={
             "stem_latex": sanitize_latex_text(draft.stem_latex),
-            "choices_latex": [sanitize_choice_text(c) for c in draft.choices_latex],
+            "choices_latex": cleaned_choices,
+            "answer": cleaned_answer,
             "solution_steps_th": sanitize_latex_text(draft.solution_steps_th),
             "key_trap": sanitize_latex_text(draft.key_trap),
         }
@@ -354,6 +362,7 @@ def generate_verified_slot(
     cancel_event: threading.Event | None = None,
     used_archetypes: set[str] | None = None,
     difficulty_level: int = 1,
+    session_stems: list[str] | None = None,
 ) -> dict:
     """Generate a single original IPST-style A-Level 70 question and verify it with SymPy."""
     check_cancelled(cancel_event)
@@ -396,8 +405,9 @@ def generate_verified_slot(
         )
     else:
         seed_block = ""
+    target_pos = random.randint(1, 5)
     fmt_instruction = (
-        "ปรนัย 5 ตัวเลือก (choices_latex ต้องมี 5 ตัวเลือกที่เป็นตัวเลข/ค่าไม่ซ้ำกัน และ answer เป็น '1'-'5')"
+        f"ปรนัย 5 ตัวเลือก (choices_latex ต้องมี 5 ตัวเลือกที่เป็นตัวเลข/ค่าไม่ซ้ำกัน เรียงจากน้อยไปมาก และวางคำตอบที่ถูกไว้ที่ตัวเลือกที่ '{target_pos}' เพื่อกระจายตำแหน่งคำตอบไม่ให้กองอยู่ข้อ 3)"
         if slot.question_format == QuestionFormat.MCQ_5
         else (
             "อัตนัยระบายคำตอบตัวเลข Part 2 (choices_latex=[]): กฎเหล็กกระดาษคำตอบ สสวท. — "
@@ -523,6 +533,7 @@ def generate_verified_slot(
             historical_stems=historical_stems,
             solution_steps_th=draft.solution_steps_th,
             chapter_id=slot.chapter_id,
+            session_stems=session_stems,
             check_generated_history=True,
         )
         if ver.passed:
@@ -673,6 +684,7 @@ def generate_verified_batch(
     cancel_event: threading.Event | None = None,
     used_archetypes: set[str] | None = None,
     difficulty_level: int = 1,
+    exam_seen_stems: list[str] | None = None,
 ) -> list[dict]:
     """Generate a batch of up to 5 questions in ONE API call, verify each with SymPy, and repair only failed slots."""
     check_cancelled(cancel_event)
@@ -685,8 +697,9 @@ def generate_verified_batch(
         ctx = _lookup_curriculum_context(slot.chapter_id, slot.sub_skill_id)
         ctxs[slot.slot_number] = ctx
         traps = trap_bank.get(slot.sub_skill_id, []) or ctx["classic_traps"]
+        target_pos = random.randint(1, 5)
         fmt_desc = (
-            "mcq_5 (5 ตัวเลือกเป็นตัวเลข/นิพจน์คณิตล้วน ห้ามมีคำภาษาไทยในตัวเลือก, answer='1'-'5')"
+            f"mcq_5 (5 ตัวเลือกเรียงจากน้อยไปมาก ห้ามมีคำภาษาไทยในตัวเลือก, วางคำตอบที่ถูกไว้ที่ตัวเลือกที่ '{target_pos}')"
             if slot.question_format == QuestionFormat.MCQ_5
             else "numeric Part 2 (choices_latex=[], คำตอบต้องเป็นจำนวนไม่ติดลบ 0<=ans<=9999.99 ทศนิยม<=2ตำแหน่ง ห้ามติดลบ ห้ามเศษส่วน /)"
         )
@@ -746,7 +759,7 @@ def generate_verified_batch(
             "เช็กคำตอบจริง + โดเมน + 5 ตัวเลือกไม่ซ้ำ + LaTeX",
         )
         sympy_passed: list[tuple[ExamSlot, GeneratedQuestionDraft, object]] = []
-        batch_seen_stems: list[str] = []
+        batch_seen_stems = exam_seen_stems if exam_seen_stems is not None else []
         for slot, raw_draft in zip(batch_slots, batch_draft.items):
             draft = _sanitize_draft(raw_draft)
             ver = verify_generated_question(
@@ -758,7 +771,7 @@ def generate_verified_batch(
                 historical_stems=historical_stems,
                 solution_steps_th=draft.solution_steps_th,
                 chapter_id=slot.chapter_id,
-                session_stems=batch_seen_stems,
+                session_stems=list(batch_seen_stems),
                 check_generated_history=True,
             )
             if ver.passed:
@@ -930,6 +943,7 @@ def generate_mock_exam(
         completed = len(results)
         lock = threading.Lock()
         shared_used_archetypes: set[str] = set()
+        shared_exam_stems: list[str] = []
         workers = min(eff_workers, len(chunks))
         if on_progress:
             on_progress(completed, total, remaining_slots[0])
@@ -945,6 +959,7 @@ def generate_mock_exam(
                     cancel_event,
                     shared_used_archetypes,
                     difficulty_level,
+                    shared_exam_stems,
                 ): chunk
                 for chunk in chunks
             }
