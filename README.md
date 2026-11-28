@@ -1,6 +1,6 @@
 # Predict A-Level Math 1 — Neuro-Symbolic Exam Forecasting & Verified Mock Studio
 
-[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://predict-alevel-math1.streamlit.app/)
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://daniel01-bit-predict-model-for-a-level-mat-streamlit-app-sbut40.streamlit.app/)
 
 <p align="center">
   <a href="#english">English</a> •
