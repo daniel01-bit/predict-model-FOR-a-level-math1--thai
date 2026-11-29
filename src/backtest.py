@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import json
 import math
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from src.model import ModelHyperparams, ModelMode, predict_subskill_distribution
+from src.model import (
+    ModelHyperparams,
+    ModelMode,
+    allocate_blueprint_slots,
+    compute_cross_topic_pairs,
+    predict_subskill_distribution,
+)
 from src.schema import DatasetTier, ExamQuestion, load_syllabus
 
 
@@ -20,6 +27,8 @@ class FoldMetrics:
     brier_score: float
     log_loss: float
     actual_unique_skills: int
+    chapter_slot_hits: int = 0
+    chapter_mae: float = 0.0
 
 
 def evaluate_prediction(
@@ -131,6 +140,15 @@ def run_walk_forward_ablation(
             r10, r15, brier, ll, n_act = evaluate_prediction(
                 probs, actual_qs, expected_hits=train_expected_hits
             )
+            # Evaluate 30-slot chapter allocation accuracy against actual A-Level paper
+            pairs = compute_cross_topic_pairs(questions, target_year_be=yr)
+            pred_slots = allocate_blueprint_slots(probs, cross_topic_pairs=pairs)
+            pred_ch = Counter(s.chapter_id for s in pred_slots)
+            act_ch = Counter(q.primary_chapter for q in actual_qs)
+            all_chs = set(pred_ch.keys()) | set(act_ch.keys())
+            ch_hits = sum(min(pred_ch[c], act_ch[c]) for c in all_chs)
+            ch_mae = round(sum(abs(pred_ch[c] - act_ch[c]) for c in all_chs) / max(1, len(all_chs)), 4)
+
             folds.append(
                 FoldMetrics(
                     test_year_be=yr,
@@ -140,6 +158,8 @@ def run_walk_forward_ablation(
                     brier_score=brier,
                     log_loss=ll,
                     actual_unique_skills=n_act,
+                    chapter_slot_hits=ch_hits,
+                    chapter_mae=ch_mae,
                 )
             )
 
@@ -153,6 +173,8 @@ def run_walk_forward_ablation(
             "mean_recall_at_15": round(sum(f.recall_at_15 for f in m_folds) / len(m_folds), 4),
             "mean_brier_score": round(sum(f.brier_score for f in m_folds) / len(m_folds), 5),
             "mean_log_loss": round(sum(f.log_loss for f in m_folds) / len(m_folds), 5),
+            "mean_chapter_slot_hits": round(sum(f.chapter_slot_hits for f in m_folds) / len(m_folds), 2),
+            "mean_chapter_mae": round(sum(f.chapter_mae for f in m_folds) / len(m_folds), 4),
         }
 
     # Winner selection: lowest Brier Score (tie-break by highest Recall@15)

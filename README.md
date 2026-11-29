@@ -17,9 +17,9 @@
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
 | Size | ~8,800 lines of Python |
-| Tests | 28 `pytest` tests (all pass) — schema, verifier rules, PDF/server; no test measures question quality |
+| Tests | 37 `pytest` tests (all pass) — schema, verifier rules, retriever, PDF/server; no test measures question quality |
 | Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
-| Forecast evidence | **Weak.** Only 2 test years (2568, 2569). See the backtest section |
+| Forecast evidence | **Weak.** Only 4 test years (2566–2569). See the backtest section |
 | Data | The 224 ingested past-exam questions are **not committed** (copyright); only reports, curriculum JSON, and 4 few-shot files are in the repo, so the backtest cannot be re-run from a fresh clone |
 
 ### Why
@@ -43,6 +43,7 @@ flowchart LR
 - **Forecaster (`src/model.py`):** weighted sub-skill frequencies from recent A-Level exams, the curriculum list, and older exams with time decay.
 - **Verifier (`src/verifier.py`):** runs LLM-written SymPy code in a separate long-lived subprocess with a restricted builtins/module whitelist and timeouts; rejects empty/ambiguous/non-real answers, out-of-range numeric answers, duplicate choices, and common LaTeX corruption.
 - **Generator (`src/generator.py`):** for many sub-skills, numbers are chosen by SymPy first and the LLM only writes the wording; failed items get one repair attempt, then the slot may fall back to another sub-skill in the same strand. Items that pass SymPy on the first try skip the extra LLM logic audit to save quota.
+- **Past-exam retriever (`src/rag_retriever.py`):** an in-memory index of the parsed past questions, looked up by chapter / sub-skill / difficulty, that feeds 1–2 real examples into the prompt as style references. It is **metadata lookup, not embedding/vector search**. An anti-copy check (`difflib` similarity ≥ 0.60 after masking numbers) rejects questions that copy a reference too closely.
 - **Deduplication (`src/dedup.py`):** Thai character 5-gram Jaccard + SHA-1 to block near-identical questions.
 - **LLM router (`src/llm_router.py`):** Gemini / OpenAI / Anthropic / OpenRouter / Ollama with retry, cooldown on 429/503, and quota counters.
 - **Output:** FastAPI web UI or Streamlit app; A4 PDF via headless Chromium + KaTeX.
@@ -51,16 +52,16 @@ flowchart LR
 
 ### Walk-Forward Backtest (small sample)
 
-Train on years before the test year, test on 2568 and 2569 (2 folds, 51 sub-skills).
+Train on years before the test year, test on 2566–2569 (4 folds, 51 sub-skills). Mean over folds:
 
-| Model | Recall@10 | Recall@15 | Brier ↓ |
-| :--- | :---: | :---: | :---: |
-| `naive_uniform` | 0.80 | 0.63 | 0.238 |
-| `model_a_tier1` | 0.85 | 0.83 | 0.236 |
-| `model_b_tier1_tier2` | 0.85 | 0.83 | 0.221 |
-| `model_c_full_3tier` | 0.80 | 0.83 | 0.216 |
+| Model | Recall@10 | Recall@15 | Brier ↓ | Chapter MAE ↓ |
+| :--- | :---: | :---: | :---: | :---: |
+| `naive_uniform` | 0.75 | 0.60 | 0.241 | 1.00 |
+| `model_a_tier1` | 0.80 | 0.83 | 0.240 | 0.63 |
+| `model_b_tier1_tier2` | 0.80 | 0.83 | 0.222 | 0.66 |
+| `model_c_full_3tier` | 0.83 | 0.85 | 0.204 | 0.47 |
 
-**How to read this honestly:** with only 2 test exams, differences of this size are within noise and are **not statistically significant**. `model_c` has the lowest Brier score but no better Recall@10 than the uniform baseline. Treat the forecast as a reasonable weighting of past frequencies, not a proven predictor.
+**How to read this honestly:** `model_c` is best on every metric except log-loss, and it improved from 2 to 4 folds. But 4 test exams is still a small sample, and no confidence interval is reported yet. Treat the forecast as a reasonable weighting of past frequencies, not a proven predictor.
 
 ### Quickstart
 
@@ -69,7 +70,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 28 tests
+python -m pytest -q         # 37 tests
 ```
 
 ### Security Note
@@ -101,8 +102,8 @@ The SymPy subprocess sandbox is fine for local use but is **not** safe for untru
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
 | ขนาด | ~8,800 บรรทัด |
-| เทสต์ | 28 tests ผ่านทั้งหมด (schema, กฎตรวจคำตอบ, PDF/server) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
-| หลักฐานการทำนาย | **ยังอ่อน** ทดสอบได้แค่ 2 ปี (2568, 2569) |
+| เทสต์ | 37 tests ผ่านทั้งหมด (schema, กฎตรวจคำตอบ, retriever, PDF/server) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
+| หลักฐานการทำนาย | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) |
 | ข้อมูล | ข้อสอบจริง 224 ข้อ **ไม่ได้อัปขึ้น repo** (ลิขสิทธิ์) จึงรัน backtest ใหม่จาก clone เปล่าไม่ได้ |
 
 ### ระบบทำอะไร
@@ -117,7 +118,9 @@ The SymPy subprocess sandbox is fine for local use but is **not** safe for untru
 
 ### ผล backtest (ตัวอย่างน้อย)
 
-ผลอยู่ในตารางภาษาอังกฤษด้านบน **สรุปตรงๆ:** ทดสอบแค่ 2 ฉบับ ความต่างระดับนี้ **ยังไม่มีนัยสำคัญทางสถิติ** `model_c` ได้ Brier ต่ำสุด แต่ Recall@10 ไม่ดีกว่า baseline ควรมองเป็น "การถ่วงน้ำหนักความถี่ที่สมเหตุสมผล" ไม่ใช่ตัวทำนายที่พิสูจน์แล้ว
+ผลอยู่ในตารางภาษาอังกฤษด้านบน **สรุปตรงๆ:** ขยายเป็น 4 ฉบับแล้ว `model_c` ดีที่สุดเกือบทุกตัวชี้วัด แต่ 4 ฉบับยังเป็นตัวอย่างน้อย และยังไม่มีช่วงความเชื่อมั่น ควรมองเป็น "การถ่วงน้ำหนักความถี่ที่สมเหตุสมผล" ไม่ใช่ตัวทำนายที่พิสูจน์แล้ว
+
+**ตัวดึงข้อสอบเก่า (`src/rag_retriever.py`):** ค้นตามบท/ทักษะ/ความยาก แล้วใส่ตัวอย่างจริง 1–2 ข้อใน prompt เป็นแค่การค้นตาม metadata **ไม่ใช่ vector search** และมีตัวกันลอกโจทย์ (ความคล้าย ≥ 0.60)
 
 ### วิธีรัน
 

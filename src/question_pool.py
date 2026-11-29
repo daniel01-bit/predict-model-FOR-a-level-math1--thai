@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 from typing import Iterable
 
+from src.dedup import structural_similarity
 from src.schema import QuestionFormat
 from src.verifier import verify_generated_question
 
@@ -120,17 +121,26 @@ class VerifiedQuestionPool:
         question_format: str,
         slot_number: int,
         exclude_ids: set[str] | None = None,
+        exam_seen_stems: list[str] | None = None,
+        exclude_archetypes: set[str] | None = None,
     ) -> dict | None:
-        """Return an unused verified question matching (sub_skill_id, question_format), or None."""
+        """Return an unused verified question matching (sub_skill_id, question_format) without intra-exam duplicates."""
         with self._lock:
             self._ensure_loaded()
             excluded = (exclude_ids or set()) | self._served_ids
+            excl_arch = exclude_archetypes or set()
+            seen_stems = exam_seen_stems or []
             candidates = [
                 q
                 for qid, q in self._items.items()
                 if qid not in excluded
                 and q.get("sub_skill_id") == sub_skill_id
                 and q.get("question_format") == question_format
+                and (not q.get("archetype_id") or q.get("archetype_id") not in excl_arch)
+                and not (
+                    seen_stems
+                    and any(structural_similarity(str(q.get("stem_latex") or ""), prev) >= 0.58 for prev in seen_stems)
+                )
             ]
             if not candidates:
                 return None

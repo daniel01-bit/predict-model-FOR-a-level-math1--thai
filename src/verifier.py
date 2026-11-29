@@ -483,7 +483,7 @@ def clean_prose_latex_leaks(text: str) -> str:
         seg = parts[i]
         seg = re.sub(r"Sigma_\{([^{}]+)\}\^\{infinity\}", r"$\\sum_{\1}^{\\infty}$", seg)
         seg = re.sub(r'"left\s*([^"]+?)\s*"right\{\}', r"\1", seg)
-        seg = re.sub(r"มุม\s*0\b", r"มุม $\\theta$", seg)
+        seg = re.sub(r"มุม(แหลม|ป้าน|เงย|ก้ม)?\s*0\b", lambda m: f"มุม{m.group(1) or ''} $\\theta$", seg)
         seg = re.sub(r"จำนวนจริง\s+ที่สอดคล้อง", r"จำนวนจริง $x$ ที่สอดคล้อง", seg)
         if "\\" not in seg:
             parts[i] = seg
@@ -520,6 +520,8 @@ def sanitize_latex_text(text: str) -> str:
     text = re.sub(r"(?<!\\)\borall\b", r"\\forall", text)
     # Convert Python/SymPy conj(x) / conjugate(x) to standard IPST LaTeX \overline{x}
     text = re.sub(r"(?:\\text\{)?\b(?:conj|conjugate)\b\}?\s*\(([^()]+)\)", r"\\overline{\1}", text)
+    # Replace English \text{if} inside piecewise cases with clean Thai \text{ เมื่อ }
+    text = re.sub(r"\\text\{\s*if\s*\}", r"\\text{ เมื่อ }", text, flags=re.IGNORECASE)
     # Only convert literal \n when NOT followed by an ASCII letter (preserves \neq, \neg, \notin, \nu, \nabla)
     text = re.sub(r"\\n(?![a-zA-Z])", "\n", text)
     # Clean raw LaTeX text-mode macros outside $...$ (e.g. \textquotesingle, \textbf, \%, \\)
@@ -698,9 +700,43 @@ def check_latex_and_choice_quality(
     if rep_err:
         return rep_err
 
-    # Block accidental Lao Unicode characters (U+0E80-U+0EFF) mixed into Thai text (e.g. 'ຄ້າ')
-    if re.search(r"[\u0E80-\u0EFF]", combined_prose):
-        return "Lao script character detected in Thai math text"
+    # Block accidental foreign scripts (Lao, CJK, Cyrillic, Arabic, Devanagari, accented European letters)
+    if re.search(r"[\u0E80-\u0EFF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0400-\u04FF\u0600-\u06FF\u0900-\u097FáéíóúñüàèìòùçßäöÁÉÍÓÚÑÜ]", combined_prose):
+        return "Foreign script (Lao/CJK/Cyrillic/accented) detected in Thai math text"
+
+    # Block multilingual LLM drift words outside math mode (e.g. Spanish 'exactamente', French 'alors', German 'genau')
+    prose_only = re.sub(r"\$\$[\s\S]*?\$\$|\$[^$]+\$", " ", combined_prose)
+    m_drift = re.search(
+        r"\b(exactamente|solamente|entonces|donde|siendo|calcula|encuentra|determina|alors|donc|soit|trouver|genau|wobei|berechne|therefore|hence|such\s+that|find\s+the)\b",
+        prose_only,
+        re.IGNORECASE,
+    )
+    if m_drift:
+        return f"Foreign language drift word detected in Thai prose: {m_drift.group(0)!r}"
+
+    # Block \theta -> 0 angle corruption (e.g. 'มุมแหลม 0', 'tan(0)', 'sin(20)' when stem defines an angle variable)
+    if re.search(r"มุม(?:แหลม|ป้าน|ฉาก|เงย|ก้ม)?\s*0\b", combined_prose):
+        return "Angle variable corrupted to '0' (expected \\theta) in stem/solution"
+    if "มุม" in stem_latex and not any(u in stem_latex for u in ("องศา", r"\circ", "°")):
+        if re.search(r"(?:\\)?(?:sin|cos|tan|csc|sec|cot)\s*\(\s*2?\s*0\s*\)", stem_latex):
+            return "Trig argument corrupted to 0/20 instead of \\theta/2\\theta"
+
+    # Solution self-contradiction gate: catch forced answer jumps like 'a + b + c = -6' followed by 'a + b + c = -5'
+    if solution_steps_th:
+        clean_sol = solution_steps_th.replace("$", " ")
+        seen_target_vals: dict[str, float] = {}
+        for m_eq in re.finditer(
+            r"(?<![0-9a-zA-Z\+\-\*/\\])(a\s*\+\s*b\s*\+\s*c|a\s*\+\s*b|x\s*\+\s*y\s*\+\s*z|x\s*\+\s*y|m\s*\+\s*n|p\s*\+\s*q)\s*=\s*([+-]?\d+(?:\.\d+)?)(?![0-9a-zA-Z\+\-\*/])",
+            clean_sol,
+        ):
+            lhs = re.sub(r"\s+", "", m_eq.group(1))
+            val = float(m_eq.group(2))
+            if lhs in seen_target_vals and abs(seen_target_vals[lhs] - val) > 1e-6:
+                return (
+                    f"Solution self-contradiction: '{lhs}' evaluated to both "
+                    f"{seen_target_vals[lhs]:g} and {val:g}"
+                )
+            seen_target_vals[lhs] = val
 
     all_texts = [stem_latex, solution_steps_th] + list(choices_latex)
     for txt in all_texts:
@@ -709,6 +745,22 @@ def check_latex_and_choice_quality(
         no_escaped = txt.replace(r"\$", "").replace("$$", "")
         if no_escaped.count("$") % 2 != 0:
             return f"Unbalanced '$' LaTeX delimiter in: {txt[:80]!r}"
+        if txt.count(r"\[") != txt.count(r"\]"):
+            return f"Unbalanced '\\[' / '\\]' LaTeX delimiter in: {txt[:80]!r}"
+        # Block \begin{cases|bmatrix|...} outside math mode (causes raw LaTeX text in PDF)
+        outside_math = re.sub(r"\$\$[\s\S]*?\$\$|\$[^$]+\$|\\\[[\s\S]*?\\\]", " ", txt)
+        if re.search(r"\\begin\{(?:cases|bmatrix|pmatrix|matrix|vmatrix|aligned)\}", outside_math):
+            return f"LaTeX math environment outside math delimiters in: {txt[:80]!r}"
+        # Check \begin{env} / \end{env} balance
+        begins = re.findall(r"\\begin\{(\w+)\}", txt)
+        ends = re.findall(r"\\end\{(\w+)\}", txt)
+        if sorted(begins) != sorted(ends):
+            return f"Mismatched LaTeX \\begin/\\end environments ({begins} vs {ends})"
+        # Block bare English 'if' inside $...$ math mode (KaTeX renders '$if a$' as 'ifa' / 'ifla')
+        for m_math in re.finditer(r"\$([^$]+)\$", txt):
+            inner = m_math.group(1)
+            if re.search(r"(?<!\\)\bif\s+[a-zA-Z0-9\\]", inner):
+                return f"Bare 'if' inside math mode (renders as 'ifa'/'ifx'): ${inner[:50]}$"
         for bad_pat in (
             r"(?<![a-zA-Z\\])imes(?![a-zA-Z])",
             r"(?<![a-zA-Z\\])rac\{",
@@ -727,9 +779,13 @@ def check_latex_and_choice_quality(
             r"(?<!\\)overline[a-zA-Z0-9]",
             r"(?<!\\)\bbar\s+z\b",
             r"\bp\s*=\s*\)",
+            r"\\big(?:vee|wedge)\s*[a-zA-Z]\s*\(",
+            r"\\frac\{\s*\}|\\frac\{[^{}]*\}\{\s*\}|\\sqrt\{\s*\}",
             r"\\mathbf\{1\}",
             r"\\textquote(?:single|dbl|left|right|dblleft|dblright)\b",
             r"\\text(?:endash|emdash|ellipsis|degree|baht|bullet|backslash)\b",
+            r"```",
+            r"\b(?:zoo|NaN)\b",
         ):
             if re.search(bad_pat, txt):
                 return f"Garbled LaTeX/text token matched {bad_pat!r} in: {txt[:80]!r}"

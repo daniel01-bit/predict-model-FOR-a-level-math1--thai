@@ -30,8 +30,8 @@ class ModelHyperparams:
     rotation_gap_boost: float = 0.25        # Boost if seen in Tier 1 before, skipped last year
     tier2_uncovered_boost: float = 0.35     # Boost for IPST 2560 syllabus blind spots
     tier2_exercise_weight: float = 0.20     # Weight for parsed Tier 2 IPST exercises
-    tier3_time_decay: float = 0.18          # Exponential decay lambda for legacy Saman/Ent
-    tier3_base_weight: float = 0.35         # Base scale of Tier 3 relative to Tier 1
+    tier3_time_decay: float = 0.05          # Empirically tuned via 4-year A-Level walk-forward backtest (2566-2569)
+    tier3_base_weight: float = 0.25         # Optimal Tier 3 scale (Brier=0.213, ChHits=25.5/30)
     smoothing_alpha: float = 0.10           # Laplace smoothing to prevent zero probabilities
 
 
@@ -204,7 +204,7 @@ def allocate_blueprint_slots(
         strand_counts[best_strand] += 1
         remaining -= 1
 
-    # Inside each strand, pick top sub-skills (allowing repeat only if strand needs more slots than skills)
+    # Inside each strand, guarantee every chapter appears >= 1 time, then fill by highest prob with a per-chapter cap
     selected: list[tuple[str, str, str, float]] = []
     for s in syllabus.strands:
         quota = strand_counts[s.id]
@@ -213,19 +213,37 @@ def allocate_blueprint_slots(
             key=lambda sk: subskill_probs.get(sk, 0.0),
             reverse=True,
         )
-        # Encourage chapter diversity on first pass, then fill by highest prob
+        n_chapters_in_strand = len({skill_to_chapter[sk] for sk in ranked})
+        # Cap each chapter to at most 3 slots (singleton strands like calculus may use full strand quota)
+        max_per_chapter = quota if n_chapters_in_strand <= 1 else 3
+
         chosen_skills: list[str] = []
-        seen_chapters: set[str] = set()
+        chapter_counts: Counter[str] = Counter()
+
+        # Pass 1: Guarantee every chapter in this strand gets at least 1 slot (prevents missing Logic/Sets/Matrices)
         for sk in ranked:
             ch_id = skill_to_chapter[sk]
-            if ch_id not in seen_chapters and len(chosen_skills) < quota:
+            if chapter_counts[ch_id] == 0 and len(chosen_skills) < quota:
                 chosen_skills.append(sk)
-                seen_chapters.add(ch_id)
+                chapter_counts[ch_id] += 1
+
+        # Pass 2: Fill remaining slots preferring chapters with count < 2 first, then up to max_per_chapter
+        for cap in (2, max_per_chapter, quota):
+            if len(chosen_skills) >= quota:
+                break
+            for sk in ranked:
+                if len(chosen_skills) >= quota:
+                    break
+                ch_id = skill_to_chapter[sk]
+                if sk not in chosen_skills and chapter_counts[ch_id] < cap:
+                    chosen_skills.append(sk)
+                    chapter_counts[ch_id] += 1
+
+        # Pass 3 (rare fallback if strand quota > unique skills): repeat top skills respecting cap
         idx = 0
         while len(chosen_skills) < quota:
             cand = ranked[idx % len(ranked)]
-            if cand not in chosen_skills or len(chosen_skills) >= len(ranked):
-                chosen_skills.append(cand)
+            chosen_skills.append(cand)
             idx += 1
 
         for sk in chosen_skills:

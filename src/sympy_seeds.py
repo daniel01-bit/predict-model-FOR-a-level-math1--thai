@@ -127,30 +127,64 @@ def _seed_logic(rng: random.Random, exclude: set[str] | None = None) -> MathSeed
     return MathSeed("logic", desc, str(ans), code, suggested_stars=4, archetype_id=pick)
 
 
-def _seed_real_numbers(rng: random.Random) -> MathSeed:
-    r1 = rng.randint(-3, 1)
-    r2 = r1 + rng.randint(3, 6)
-    ints = list(range(r1, r2 + 1))
-    ans = sum(ints)
-    b_coef = -(r1 + r2)
-    c_coef = r1 * r2
+def _seed_real_numbers(rng: random.Random, exclude: set[str] | None = None) -> MathSeed:
+    excl = exclude or set()
+    opts = [a for a in ("real_quad_ineq_int_sum", "real_poly_remainder_sum") if a not in excl] or [
+        "real_quad_ineq_int_sum",
+        "real_poly_remainder_sum",
+    ]
+    pick = rng.choice(opts)
+    if pick == "real_quad_ineq_int_sum":
+        r1 = rng.randint(-3, 1)
+        r2 = r1 + rng.randint(3, 6)
+        ints = list(range(r1, r2 + 1))
+        ans = sum(ints)
+        b_coef = -(r1 + r2)
+        c_coef = r1 * r2
+        code = (
+            f"ints = [k for k in range({r1 - 2}, {r2 + 3}) if (k - ({r1}))*(k - ({r2})) <= 0]\n"
+            f"assert len(ints) > 0\n"
+            f"ANSWER = sp.Integer(sum(ints))"
+        )
+        desc = (
+            f"จงหาผลบวกของจำนวนเต็ม x ทั้งหมดที่สอดคล้องอสมการ x^2 + ({b_coef})x + ({c_coef}) <= 0 "
+            f"(คำตอบแน่นอน = {ans}, จำนวนเต็มคือ {ints})"
+        )
+        return MathSeed("real_numbers", desc, str(ans), code, suggested_stars=2, archetype_id=pick)
+
+    # Archetype 2: Cubic polynomial Remainder Theorem — exact SymPy-verified p(x) = x^3 + a x^2 + b x + c
+    a_v = rng.randint(-4, 4)
+    b_v = rng.randint(-5, 5)
+    c_v = rng.randint(-6, 6)
+    p1 = 1 + a_v + b_v + c_v
+    p_neg1 = -1 + a_v - b_v + c_v
+    p2 = 8 + 4 * a_v + 2 * b_v + c_v
+    ans = a_v + b_v + c_v  # Strictly p(1) - 1!
     code = (
-        f"ints = [k for k in range({r1 - 2}, {r2 + 3}) if (k - ({r1}))*(k - ({r2})) <= 0]\n"
-        f"assert len(ints) > 0\n"
-        f"ANSWER = sp.Integer(sum(ints))"
+        f"a, b, c = sp.symbols('a b c', real=True)\n"
+        f"sol = sp.solve([sp.Eq(1 + a + b + c, {p1}), sp.Eq(-1 + a - b + c, {p_neg1}), sp.Eq(8 + 4*a + 2*b + c, {p2})], [a, b, c])\n"
+        f"assert len(sol) == 3\n"
+        f"ANSWER = sol[a] + sol[b] + sol[c]"
     )
     desc = (
-        f"จงหาผลบวกของจำนวนเต็ม x ทั้งหมดที่สอดคล้องอสมการ x^2 + ({b_coef})x + ({c_coef}) <= 0 "
-        f"(คำตอบแน่นอน = {ans}, จำนวนเต็มคือ {ints})"
+        f"กำหนดพหุนาม P(x) = x^3 + ax^2 + bx + c โดยหารด้วย (x - 1), (x + 1) และ (x - 2) "
+        f"เหลือเศษ {p1}, {p_neg1} และ {p2} ตามลำดับ -> จงหาค่าของ a + b + c "
+        f"(หมายเหตุสำคัญ: P(1) = 1 + a + b + c = {p1} ดังนั้น a + b + c = {ans}, ห้ามตอบ {p1}!)"
     )
-    return MathSeed("real_numbers", desc, str(ans), code, suggested_stars=2)
+    return MathSeed("real_numbers", desc, str(ans), code, suggested_stars=3, archetype_id=pick)
 
 
-def _seed_functions(rng: random.Random) -> MathSeed:
-    # 3-4 Star Reverse-Construction across 2 archetypes:
-    # (A) Closed-interval range [x1, x2] with interior vertex (verified via function_range)
-    # (B) Piecewise continuity at boundary x = c (verified via left/right limits == f(c))
-    if rng.random() < 0.5:
+def _seed_functions(rng: random.Random, exclude: set[str] | None = None) -> MathSeed:
+    # 2 distinct non-overlapping archetypes (piecewise continuity lives exclusively in calculus!):
+    # (A) Closed-interval quadratic range [x1, x2] with interior vertex
+    # (B) Composite & inverse linear/quadratic function evaluation (f o g)^(-1)
+    excl = exclude or set()
+    opts = [a for a in ("func_quad_closed_range", "func_composite_inverse") if a not in excl] or [
+        "func_quad_closed_range",
+        "func_composite_inverse",
+    ]
+    pick = rng.choice(opts)
+    if pick == "func_quad_closed_range":
         a = rng.choice([1, 2, 3])
         h = rng.randint(2, 6)
         k = rng.randint(1, 8)
@@ -176,31 +210,30 @@ def _seed_functions(rng: random.Random) -> MathSeed:
             f"(จุดยอดอยู่ภายในช่วงปิด ต้องเช็กทั้งจุดยอดและจุดปลายช่วง) "
             f"-> จงหาผลต่างระหว่างค่าสูงสุดสัมบูรณ์และค่าต่ำสุดสัมบูรณ์ของ f บนช่วงนี้ (คำตอบแน่นอน = {ans}, 3-4 ดาว)"
         )
-        return MathSeed("functions", desc, str(ans), code, suggested_stars=3)
+        return MathSeed("functions", desc, str(ans), code, suggested_stars=3, archetype_id=pick)
 
-    # Archetype B: Piecewise continuity at x = c
-    c_pt = rng.randint(2, 5)
-    p = rng.choice([1, 2])
-    a_slope = rng.randint(2, 6)
-    k_val = rng.randint(3, 12)
-    b_shift = p * (c_pt**2) + k_val - a_slope * c_pt
-    ans = a_slope + k_val
+    # Archetype B: Composite & Inverse function (g^{-1} o f)(x0)
+    m = rng.choice([2, 3, 4])
+    b = rng.randint(1, 7)
+    x_ans = rng.randint(3, 10)
+    target_y = m * x_ans + b  # g(x_ans) = target_y -> g^{-1}(target_y) = x_ans
+    x0 = rng.randint(2, 5)
+    p_coef = rng.choice([1, 2])
+    q_const = target_y - p_coef * (x0**2)
+    ans = x_ans
     code = (
-        f"x, k = sp.symbols('x k', real=True)\n"
-        f"f_left = {a_slope}*x + ({b_shift})\n"
-        f"f_right = {p}*x**2 + k\n"
-        f"L_left = sp.limit(f_left, x, {c_pt}, dir='-')\n"
-        f"L_right = sp.limit(f_right, x, {c_pt}, dir='+')\n"
-        f"sols = sp.solve(sp.Eq(L_left, L_right), k)\n"
+        f"x, y = sp.symbols('x y', real=True)\n"
+        f"f_val = {p_coef}*({x0})**2 + ({q_const})\n"
+        f"sols = sp.solve(sp.Eq({m}*x + {b}, f_val), x)\n"
         f"assert len(sols) == 1\n"
-        f"ANSWER = sp.Integer({a_slope}) + sols[0]\n"
+        f"ANSWER = sols[0]\n"
         f"assert ANSWER > 0"
     )
     desc = (
-        f"กำหนดฟังก์ชันแบ่งช่วง f(x) = {a_slope}x + ({b_shift}) เมื่อ x < {c_pt} และ f(x) = {p}x^2 + k เมื่อ x >= {c_pt} "
-        f"ถ้า f เป็นฟังก์ชันต่อเนื่องที่ x = {c_pt} จงหาค่าของ {a_slope} + k (คำตอบแน่นอน = {ans}, 3-4 ดาว)"
+        f"กำหนดฟังก์ชัน f(x) = {p_coef}x^2 + ({q_const}) และ g(x) = {m}x + {b} "
+        f"จงหาค่าของ (g^(-1) o f)({x0}) (คำตอบแน่นอน = {ans}, 3 ดาว)"
     )
-    return MathSeed("functions", desc, str(ans), code, suggested_stars=4)
+    return MathSeed("functions", desc, str(ans), code, suggested_stars=3, archetype_id=pick)
 
 
 def _seed_expo_log(rng: random.Random, exclude: set[str] | None = None) -> MathSeed:
@@ -353,22 +386,52 @@ def _seed_complex_numbers(rng: random.Random, exclude: set[str] | None = None) -
     return MathSeed("complex_numbers", desc, str(ans), code, suggested_stars=4, archetype_id=pick)
 
 
-def _seed_matrices(rng: random.Random) -> MathSeed:
-    det_b = rng.choice([-3, -2, 2, 3])
-    k = rng.choice([2, 3])
-    det_a = det_b * rng.choice([-2, 2, 3])
-    val = sp.Rational((k**3) * (det_a**2), det_b)
-    ans = str(int(val)) if val.q == 1 else str(val)
+def _seed_matrices(rng: random.Random, exclude: set[str] | None = None) -> MathSeed:
+    excl = exclude or set()
+    opts = [a for a in ("mat_det_power", "mat_2x2_linear_system") if a not in excl] or [
+        "mat_det_power",
+        "mat_2x2_linear_system",
+    ]
+    pick = rng.choice(opts)
+    if pick == "mat_det_power":
+        det_b = rng.choice([-3, -2, 2, 3])
+        k = rng.choice([2, 3])
+        det_a = det_b * rng.choice([-2, 2, 3])
+        val = sp.Rational((k**3) * (det_a**2), det_b)
+        ans = str(int(val)) if val.q == 1 else str(val)
+        code = (
+            f"det_a, det_b, k, n = sp.Integer({det_a}), sp.Integer({det_b}), sp.Integer({k}), 3\n"
+            f"assert det_a != 0 and det_b != 0\n"
+            f"ANSWER = (k**n) * (det_a**2) / det_b"
+        )
+        desc = (
+            f"กำหนดเมทริกซ์ A และ B ขนาด 3 x 3 โดย det(A) = {det_a} และ det(B) = {det_b} "
+            f"-> จงหาค่าของ det({k} A^2 B^(-1)) (คำตอบแน่นอน = {ans})"
+        )
+        return MathSeed("matrices", desc, ans, code, suggested_stars=3, archetype_id=pick)
+
+    # Archetype 2: 2x2 Matrix linear system AX = B solving for x + y (det(A) != 0)
+    a11, a12 = rng.randint(2, 5), rng.randint(1, 4)
+    a21, a22 = rng.randint(1, 4), rng.randint(2, 5)
+    while a11 * a22 - a12 * a21 == 0:
+        a22 += 1
+    x_true = rng.randint(2, 8)
+    y_true = rng.randint(2, 8)
+    b1 = a11 * x_true + a12 * y_true
+    b2 = a21 * x_true + a22 * y_true
+    ans = x_true + y_true
     code = (
-        f"det_a, det_b, k, n = sp.Integer({det_a}), sp.Integer({det_b}), sp.Integer({k}), 3\n"
-        f"assert det_a != 0 and det_b != 0\n"
-        f"ANSWER = (k**n) * (det_a**2) / det_b"
+        f"A = sp.Matrix([[{a11}, {a12}], [{a21}, {a22}]])\n"
+        f"B = sp.Matrix([{b1}, {b2}])\n"
+        f"assert A.det() != 0\n"
+        f"X = A.inv() * B\n"
+        f"ANSWER = X[0] + X[1]"
     )
     desc = (
-        f"กำหนดเมทริกซ์ A และ B ขนาด 3 x 3 โดย det(A) = {det_a} และ det(B) = {det_b} "
-        f"-> จงหาค่าของ det({k} A^2 B^(-1)) (คำตอบแน่นอน = {ans})"
+        f"กำหนดสมการเมทริกซ์ [[{a11}, {a12}], [{a21}, {a22}]] * [[x], [y]] = [[{b1}], [{b2}]] "
+        f"จงหาค่าของ x + y (คำตอบแน่นอน = {ans}, 3 ดาว)"
     )
-    return MathSeed("matrices", desc, ans, code, suggested_stars=3)
+    return MathSeed("matrices", desc, str(ans), code, suggested_stars=3, archetype_id=pick)
 
 
 def _seed_sequences_series(rng: random.Random) -> MathSeed:
@@ -557,25 +620,49 @@ def _seed_statistics(rng: random.Random, exclude: set[str] | None = None) -> Mat
     return MathSeed("statistics", desc, ans_str, code, suggested_stars=3, archetype_id=pick)
 
 
-def _seed_prob_distributions(rng: random.Random) -> MathSeed:
-    # Binomial expected value & variance: E(X) = n*p, Var(X) = n*p*(1-p)
-    n = rng.choice([20, 25, 40, 50])
-    p_num, p_den = rng.choice([(1, 5), (2, 5), (3, 5), (1, 4), (3, 4)])
-    mean_val = sp.Rational(n * p_num, p_den)
-    var_val = sp.Rational(n * p_num * (p_den - p_num), p_den**2)
-    # Ask for E(X) + Var(X) as exact decimal/rational
-    total = mean_val + var_val
-    ans_str = str(int(total)) if total.q == 1 else f"{float(total):.4g}"
+def _seed_prob_distributions(rng: random.Random, exclude: set[str] | None = None) -> MathSeed:
+    excl = exclude or set()
+    opts = [a for a in ("prob_dist_binomial_ev_var", "prob_dist_discrete_pmf") if a not in excl] or [
+        "prob_dist_binomial_ev_var",
+        "prob_dist_discrete_pmf",
+    ]
+    pick = rng.choice(opts)
+    if pick == "prob_dist_binomial_ev_var":
+        # Binomial expected value & variance: E(X) = n*p, Var(X) = n*p*(1-p)
+        n = rng.choice([20, 25, 40, 50])
+        p_num, p_den = rng.choice([(1, 5), (2, 5), (3, 5), (1, 4), (3, 4)])
+        mean_val = sp.Rational(n * p_num, p_den)
+        var_val = sp.Rational(n * p_num * (p_den - p_num), p_den**2)
+        total = mean_val + var_val
+        ans_str = str(int(total)) if total.q == 1 else f"{float(total):.4g}"
+        code = (
+            f"n, p = sp.Integer({n}), sp.Rational({p_num}, {p_den})\n"
+            f"assert 0 < p < 1 and n > 0\n"
+            f"ANSWER = n*p + n*p*(1 - p)"
+        )
+        desc = (
+            f"ตัวแปรสุ่ม X มีการแจกแจงทวินาม B(n={n}, p={p_num}/{p_den}) "
+            f"จงหาผลบวกของค่าคาดหมาย E(X) กับความแปรปรวน Var(X) (คำตอบแน่นอน = {ans_str})"
+        )
+        return MathSeed("prob_distributions", desc, ans_str, code, suggested_stars=3, archetype_id=pick)
+
+    # Archetype 2: Discrete random variable PMF with unknown c (P(X=x) = c*x for x in {1,2,3,4}) -> E(10X)
+    # Sum_{x=1..4} c*x = 10c = 1 -> c = 1/10, E(X) = (1+4+9+16)/10 = 3 -> E(k*X + m) = 3k + m
+    k_scale = rng.choice([4, 5, 6, 8, 10])
+    m_shift = rng.randint(2, 12)
+    ans = 3 * k_scale + m_shift
     code = (
-        f"n, p = sp.Integer({n}), sp.Rational({p_num}, {p_den})\n"
-        f"assert 0 < p < 1 and n > 0\n"
-        f"ANSWER = n*p + n*p*(1 - p)"
+        f"c = sp.Symbol('c', positive=True)\n"
+        f"c_val = sp.solve(sp.Eq(sum(c * x for x in [1, 2, 3, 4]), 1), c)[0]\n"
+        f"ex = sum(x * (c_val * x) for x in [1, 2, 3, 4])\n"
+        f"ANSWER = {k_scale} * ex + {m_shift}\n"
+        f"assert ANSWER > 0"
     )
     desc = (
-        f"ตัวแปรสุ่ม X มีการแจกแจงทวินาม B(n={n}, p={p_num}/{p_den}) "
-        f"จงหาผลบวกของค่าคาดหมาย E(X) กับความแปรปรวน Var(X) (คำตอบแน่นอน = {ans_str})"
+        f"กำหนดตัวแปรสุ่มไม่ต่อเนื่อง X มีฟังก์ชันความน่าจะเป็น P(X = x) = cx สำหรับ x = 1, 2, 3, 4 "
+        f"(โดย c เป็นค่าคงตัวบวก) จงหาค่าคาดหมาย E({k_scale}X + {m_shift}) (คำตอบแน่นอน = {ans}, 3 ดาว)"
     )
-    return MathSeed("prob_distributions", desc, ans_str, code, suggested_stars=3)
+    return MathSeed("prob_distributions", desc, str(ans), code, suggested_stars=3, archetype_id=pick)
 
 
 def _seed_counting(rng: random.Random, exclude: set[str] | None = None) -> MathSeed:
