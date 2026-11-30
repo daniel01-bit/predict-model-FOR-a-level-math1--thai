@@ -29,7 +29,7 @@ from src.llm_router import (
     list_provider_status,
     set_runtime_api_key,
 )
-from src.model import (
+from src.frequency_forecaster import (
     build_trap_bank,
     compute_cross_topic_pairs,
     predict_subskill_distribution,

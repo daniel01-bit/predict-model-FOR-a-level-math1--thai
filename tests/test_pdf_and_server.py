@@ -11,7 +11,7 @@ from src.llm_router import (
     recommend_batch_size,
     recommend_workers,
 )
-from src.model import predict_subskill_distribution
+from src.frequency_forecaster import predict_subskill_distribution
 from src.pdf_renderer import render_exam_bundle
 from src.schema import QuestionFormat
 from src.server import api_providers, serve_index

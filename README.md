@@ -1,10 +1,12 @@
-# Predict A-Level Math 1 — Exam Topic Forecast & SymPy-Checked Mock Exams
+# Predict A-Level Math 1 — Topic Blueprint & SymPy-Checked Mock Exams
 
 [![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://daniel01-bit-predict-model-for-a-level-mat-streamlit-app-sbut40.streamlit.app/)
 
 <p align="center"><a href="#english">English</a> • <a href="#ภาษาไทย">ภาษาไทย</a></p>
 
-> A personal project that (1) estimates which sub-skills are likely to appear in Thailand's **TCAS A-Level Applied Math 1 (code 61)** from past exams, and (2) uses an LLM to write mock questions whose answers are **checked by SymPy code** before they are shown or exported to an A4 PDF.
+> A personal project that (1) weights how often each sub-skill appeared in past Thai **TCAS A-Level Applied Math 1 (code 61)** exams to lay out a 30-question practice blueprint, and (2) uses an external LLM to write mock questions whose answers are **checked by SymPy code** before they are shown or exported to an A4 PDF.
+>
+> **What this is not:** it does not train or fine-tune any model, the topic weighting does not use an LLM, and it cannot predict the actual questions on a future exam. The repository name says "predict model"; read it as "topic blueprint".
 
 ---
 
@@ -18,8 +20,9 @@
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
 | Size | ~8,800 lines of Python |
 | Tests | 37 `pytest` tests (all pass) — schema, verifier rules, retriever, PDF/server; no test measures question quality |
+| Question quality | **Not measured yet.** No figure exists for how many generated questions are correct, clear, or on-level. This is Phase 1 of the [roadmap](ROADMAP.md) |
 | Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
-| Forecast evidence | **Weak.** Only 4 test years (2566–2569). See the backtest section |
+| Topic-weighting evidence | **Weak.** Only 4 test years (2566–2569), hyperparameters tuned on those same years, and most of the recall comes from the base rate. See the backtest section |
 | Data | The 224 ingested past-exam questions are **not committed** (copyright); only reports, curriculum JSON, and 4 few-shot files are in the repo, so the backtest cannot be re-run from a fresh clone |
 
 ### Why
@@ -31,7 +34,7 @@ General LLMs often write math questions with contradictory premises, wrong answe
 ```mermaid
 flowchart LR
     A["Past exam PDFs"] --> B["LLM PDF extraction -> JSONL<br/>(tagged to 51 sub-skills)"]
-    B --> D["Weighted frequency forecaster"]
+    B --> D["Weighted frequency count<br/>(no LLM)"]
     D --> E["30-slot blueprint<br/>(25 MCQ + 5 numeric)"]
     E --> F["SymPy seeds pick numbers"]
     F --> G["LLM writes Thai question + SymPy code"]
@@ -40,15 +43,15 @@ flowchart LR
     H -- "pass" --> I["Web quiz / A4 PDF"]
 ```
 
-- **Forecaster (`src/model.py`):** weighted sub-skill frequencies from recent A-Level exams, the curriculum list, and older exams with time decay.
+- **Frequency forecaster (`src/frequency_forecaster.py`, was `src/model.py`):** weighted sub-skill counts from recent A-Level exams, the curriculum list, and older exams with time decay. No machine-learning training and no LLM.
 - **Verifier (`src/verifier.py`):** runs LLM-written SymPy code in a separate long-lived subprocess with a restricted builtins/module whitelist and timeouts; rejects empty/ambiguous/non-real answers, out-of-range numeric answers, duplicate choices, and common LaTeX corruption.
 - **Generator (`src/generator.py`):** for many sub-skills, numbers are chosen by SymPy first and the LLM only writes the wording; failed items get one repair attempt, then the slot may fall back to another sub-skill in the same strand. Items that pass SymPy on the first try skip the extra LLM logic audit to save quota.
-- **Past-exam retriever (`src/rag_retriever.py`):** an in-memory index of the parsed past questions, looked up by chapter / sub-skill / difficulty, that feeds 1–2 real examples into the prompt as style references. It is **metadata lookup, not embedding/vector search**. An anti-copy check (`difflib` similarity ≥ 0.60 after masking numbers) rejects questions that copy a reference too closely.
+- **Past-exam lookup (`src/past_exam_lookup.py`, was `src/rag_retriever.py`):** an in-memory index of the parsed past questions, looked up by chapter / sub-skill / difficulty, that feeds 1–2 real examples into the prompt as style references. It is **metadata lookup, not embedding/vector search**. An anti-copy check (`difflib` similarity ≥ 0.60 after masking numbers) rejects questions that copy a reference too closely.
 - **Deduplication (`src/dedup.py`):** Thai character 5-gram Jaccard + SHA-1 to block near-identical questions.
 - **LLM router (`src/llm_router.py`):** Gemini / OpenAI / Anthropic / OpenRouter / Ollama with retry, cooldown on 429/503, and quota counters.
 - **Output:** FastAPI web UI or Streamlit app; A4 PDF via headless Chromium + KaTeX.
 
-> **What "SymPy-checked" means:** the answer key matches what the LLM's SymPy code computes, and the checks above pass. It does **not** guarantee the Thai wording is unambiguous or that the difficulty matches the real exam — those are still reviewed by eye.
+> **What "SymPy-checked" means:** the answer key matches what the LLM's own SymPy code computes, and the checks above pass. The same LLM writes both the question and the code, so if it misreads its own question, the code is wrong in the same way and still passes. It does **not** guarantee the Thai wording is unambiguous or that the difficulty matches the real exam. The optional LLM logic audit currently **fails open**: if the audit call errors, items are treated as passing.
 
 ### Walk-Forward Backtest (small sample)
 
@@ -61,7 +64,16 @@ Train on years before the test year, test on 2566–2569 (4 folds, 51 sub-skills
 | `model_b_tier1_tier2` | 0.80 | 0.83 | 0.222 | 0.66 |
 | `model_c_full_3tier` | 0.83 | 0.85 | 0.204 | 0.47 |
 
-**How to read this honestly:** `model_c` is best on every metric except log-loss, and it improved from 2 to 4 folds. But 4 test exams is still a small sample, and no confidence interval is reported yet. Treat the forecast as a reasonable weighting of past frequencies, not a proven predictor.
+**How to read this honestly:**
+
+- **Base rate:** 27–36 of the 51 sub-skills appear every year, so picking 15 at random already gives Recall@15 of about 0.6. The model adds roughly 4 correct sub-skills out of 15.
+- **The uniform baseline is weak:** with equal probabilities it ranks sub-skills alphabetically. Stronger baselines ("same as last year", plain unweighted counts) have not been tested yet.
+- **Tuned on the test years:** the hyperparameters in `ModelHyperparams` were chosen using the same 4 test years, so these numbers are optimistic.
+- **Log-loss is worse than uniform** (1.11 vs 0.68): the probabilities are not well calibrated.
+- **Chapter hits are mostly constraints:** the official per-strand limits and the one-slot-per-chapter rule already give the uniform baseline 22/30.
+- **4 test exams, no confidence interval.**
+
+Treat the output as a reasonable practice blueprint built from past frequencies, not a prediction. Output files are named `data/reports/topic_blueprint_<year>.*` (previously `forecast_<year>.*`).
 
 ### Quickstart
 
@@ -85,11 +97,22 @@ The SymPy subprocess sandbox is fine for local use but is **not** safe for untru
 
 ### Roadmap
 
-1. **Measure question quality:** have 2–3 people blind-rate a sample of generated questions (correct / clear / on-level) and publish the pass rate.
-2. **Make results reproducible:** publish a small, shareable sample dataset (or synthetic questions) so `backtest` runs from a fresh clone.
-3. **Stronger evaluation:** add leave-one-year-out over all available years and report a confidence interval instead of a 2-fold average.
-4. **Measure claimed speedups:** benchmark the persistent SymPy worker vs. cold start and the quota saved by skipping audits, then put real numbers here.
-5. **Docker sandbox** for the SymPy worker before any public multi-user use.
+Development now focuses on **evaluation, quality checking, and separating the LLM roles**. Full plan with completion criteria: [ROADMAP.md](ROADMAP.md).
+
+1. **Measure question quality:** a fixed 120-item evaluation set, blind-rated by 2–3 people, with real exam questions mixed in as a control; report % correct and % clear with confidence intervals.
+2. **Separate the LLM:** split writer / independent solver / auditor / labeler roles (configurable provider per role), route all LLM calls through one `src/llm/` interface, and let the non-LLM core run without an API key (record/replay cache for reproducible evaluation).
+3. **Measure each quality gate:** make the logic audit fail closed, then measure how many bad items each gate catches and how many good ones it rejects.
+4. **Honest topic-weighting numbers:** stronger baselines, tuning separated from testing, lift over base rate with bootstrap CI, a human check of the LLM's sub-skill labels, and metadata-only data so the backtest runs from a fresh clone.
+5. **Difficulty against real students**, then cleanup (one UI, Docker sandbox).
+
+### Renamed Files (2026-11-30)
+
+| Old | New | Why |
+| :--- | :--- | :--- |
+| `src/model.py` | `src/frequency_forecaster.py` | It is a weighted frequency count, not a trained model |
+| `src/rag_retriever.py` | `src/past_exam_lookup.py` | Metadata lookup, not embedding/vector RAG (`HistoricalRAGBank` → `PastExamBank`) |
+| `data/reports/forecast_2570.*` | `data/reports/topic_blueprint_2570.*` | A practice blueprint, not a proven forecast |
+| `PROJECT_MEMORY.md` | `docs/DEV_NOTES.md` | Removed "Release-Ready" / "Trained" labels that overstated the status |
 
 ---
 
@@ -103,24 +126,35 @@ The SymPy subprocess sandbox is fine for local use but is **not** safe for untru
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
 | ขนาด | ~8,800 บรรทัด |
 | เทสต์ | 37 tests ผ่านทั้งหมด (schema, กฎตรวจคำตอบ, retriever, PDF/server) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
-| หลักฐานการทำนาย | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) |
+| คุณภาพโจทย์ | **ยังไม่เคยวัด** ไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % เป็นงานแรกใน [Roadmap](ROADMAP.md) |
+| หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และ recall ส่วนใหญ่มาจาก base rate |
 | ข้อมูล | ข้อสอบจริง 224 ข้อ **ไม่ได้อัปขึ้น repo** (ลิขสิทธิ์) จึงรัน backtest ใหม่จาก clone เปล่าไม่ได้ |
 
 ### ระบบทำอะไร
 
+> ระบบนี้**ไม่ได้เทรนหรือ fine-tune โมเดล** ส่วนจัดผังบท**ไม่ได้ใช้ LLM** และ**ทำนายตัวโจทย์จริงไม่ได้** ชื่อ repo ที่มีคำว่า "predict model" ให้อ่านว่า "ผังบทสำหรับฝึก"
+
 1. ใช้ LLM แกะ PDF ข้อสอบเก่าเป็น JSON และติดป้าย 51 ทักษะย่อยตามหลักสูตร สสวท. 2560
-2. ถ่วงน้ำหนักความถี่ของทักษะย่อย (ข้อสอบใหม่ให้น้ำหนักมาก ข้อสอบเก่าลดทอนตามเวลา) เพื่อจัดผังข้อสอบ 30 ข้อ
+2. ถ่วงน้ำหนักความถี่ของทักษะย่อย (ข้อสอบใหม่ให้น้ำหนักมาก ข้อสอบเก่าลดทอนตามเวลา) เพื่อจัดผังข้อสอบ 30 ข้อ (`src/frequency_forecaster.py`)
 3. ให้ SymPy สุ่มตัวเลขก่อน แล้วให้ LLM เขียนโจทย์ภาษาไทย + โค้ด SymPy
 4. รันโค้ด SymPy ในโปรเซสแยกเพื่อตรวจว่าเฉลยถูก + ตรวจกฎ (คำตอบว่าง/หลายค่า/จำนวนจินตภาพ/ตัวเลือกซ้ำ/LaTeX พัง) ถ้าไม่ผ่านให้ LLM แก้
 5. ส่งออกเป็นแบบฝึกบนเว็บ หรือ PDF A4
 
-> **"ตรวจด้วย SymPy" หมายถึง** เฉลยตรงกับที่โค้ด SymPy คำนวณได้และผ่านกฎข้างต้น **ไม่ได้รับประกัน** ว่าโจทย์ภาษาไทยไม่กำกวม หรือระดับความยากตรงข้อสอบจริง
+> **"ตรวจด้วย SymPy" หมายถึง** เฉลยตรงกับที่โค้ด SymPy ของ LLM คำนวณได้และผ่านกฎข้างต้น LLM ตัวเดียวกันเขียนทั้งโจทย์และโค้ด ถ้ามันเข้าใจโจทย์ตัวเองผิด โค้ดก็ผิดตามและยังผ่าน **ไม่ได้รับประกัน** ว่าโจทย์ภาษาไทยไม่กำกวม หรือระดับความยากตรงข้อสอบจริง และตอนนี้ logic audit เป็นแบบ **fail-open** (ถ้าเรียก audit ไม่สำเร็จ ถือว่าผ่าน)
 
 ### ผล backtest (ตัวอย่างน้อย)
 
-ผลอยู่ในตารางภาษาอังกฤษด้านบน **สรุปตรงๆ:** ขยายเป็น 4 ฉบับแล้ว `model_c` ดีที่สุดเกือบทุกตัวชี้วัด แต่ 4 ฉบับยังเป็นตัวอย่างน้อย และยังไม่มีช่วงความเชื่อมั่น ควรมองเป็น "การถ่วงน้ำหนักความถี่ที่สมเหตุสมผล" ไม่ใช่ตัวทำนายที่พิสูจน์แล้ว
+ผลอยู่ในตารางภาษาอังกฤษด้านบน **สรุปตรงๆ:**
 
-**ตัวดึงข้อสอบเก่า (`src/rag_retriever.py`):** ค้นตามบท/ทักษะ/ความยาก แล้วใส่ตัวอย่างจริง 1–2 ข้อใน prompt เป็นแค่การค้นตาม metadata **ไม่ใช่ vector search** และมีตัวกันลอกโจทย์ (ความคล้าย ≥ 0.60)
+- ทักษะ 27–36 จาก 51 ออกทุกปี สุ่มเลือก 15 ทักษะก็ได้ Recall@15 ราว 0.6 อยู่แล้ว โมเดลเพิ่มมาราว 4 ทักษะจาก 15
+- baseline แบบ uniform อ่อนเกินไป (เรียงตามตัวอักษร) ยังไม่ได้เทียบกับ "เหมือนปีที่แล้ว" หรือ "นับความถี่ตรงๆ"
+- พารามิเตอร์จูนบน 4 ปีเดียวกับที่ทดสอบ ตัวเลขจึงดีเกินจริง
+- log-loss แย่กว่า uniform (1.11 vs 0.68) แปลว่าค่าความน่าจะเป็นเชื่อไม่ได้
+- "บทตรงกัน 26/30" ส่วนใหญ่มาจากกติกาจำนวนข้อต่อสาระ baseline ที่ไม่รู้อะไรก็ได้ 22/30
+
+ควรมองเป็น "ผังบทสำหรับฝึกที่ถ่วงน้ำหนักจากความถี่" ไม่ใช่การทำนาย ไฟล์ผลลัพธ์จึงเปลี่ยนชื่อเป็น `data/reports/topic_blueprint_<ปี>.*`
+
+**ตัวค้นข้อสอบเก่า (`src/past_exam_lookup.py` เดิมชื่อ `src/rag_retriever.py`):** ค้นตามบท/ทักษะ/ความยาก แล้วใส่ตัวอย่างจริง 1–2 ข้อใน prompt เป็นแค่การค้นตาม metadata **ไม่ใช่ vector search** และมีตัวกันลอกโจทย์ (ความคล้าย ≥ 0.60)
 
 ### วิธีรัน
 
@@ -133,8 +167,19 @@ python -m pytest -q
 
 ### แนวทางพัฒนาต่อ
 
-1. **วัดคุณภาพโจทย์:** ให้คน 2–3 คนประเมินโจทย์ที่สร้างแบบไม่รู้ที่มา (ถูก / ชัด / ระดับตรง) แล้วรายงานเปอร์เซ็นต์
-2. **ทำให้รันซ้ำได้:** ใส่ dataset ตัวอย่างที่แชร์ได้ เพื่อให้ `backtest` รันจาก clone เปล่าได้
-3. **ประเมินให้แน่นขึ้น:** leave-one-year-out ทุกปีที่มี พร้อมช่วงความเชื่อมั่น
-4. **วัดตัวเลขที่อ้าง:** benchmark ความเร็ว SymPy worker และโควตาที่ประหยัดได้จริง
-5. **Docker sandbox** ก่อนเปิดให้คนทั่วไปใช้
+เน้น **การวัดผล การตรวจคุณภาพ และการแยกบทบาท LLM** แผนเต็มพร้อมเกณฑ์ว่าเสร็จเมื่อไรอยู่ที่ [ROADMAP.md](ROADMAP.md)
+
+1. **วัดคุณภาพโจทย์:** ชุดประเมิน 120 ข้อแบบคงที่ ให้คน 2–3 คนให้คะแนนแบบ blind โดยผสมข้อสอบจริงเป็นกลุ่มควบคุม รายงาน % เฉลยถูก % โจทย์ชัด พร้อมช่วงความเชื่อมั่น
+2. **แยก LLM:** แยกบทบาท writer / solver อิสระ / auditor / labeler ตั้ง provider แยกได้ ให้ทุกการเรียก LLM ผ่าน `src/llm/` จุดเดียว และให้ส่วนที่ไม่ใช้ LLM รันได้โดยไม่มี API key
+3. **วัดว่าด่านตรวจแต่ละด่านช่วยได้แค่ไหน:** แก้ audit ให้ fail-closed แล้ววัดว่าแต่ละด่านจับข้อผิดได้กี่ % และทิ้งข้อดีผิดไปกี่ %
+4. **ทำให้ตัวเลขผังบทซื่อตรง:** baseline ที่แข็งขึ้น แยกการจูนออกจากการทดสอบ รายงานส่วนที่ดีกว่าการสุ่มพร้อม CI ตรวจป้ายทักษะที่ LLM ติด และ commit เฉพาะ metadata ให้รัน backtest ได้จาก clone เปล่า
+5. **เทียบความยากกับนักเรียนจริง** แล้วค่อยเก็บกวาด (เหลือ UI เดียว, Docker sandbox)
+
+### ไฟล์ที่เปลี่ยนชื่อ (2026-11-30)
+
+| เดิม | ใหม่ | เหตุผล |
+| :--- | :--- | :--- |
+| `src/model.py` | `src/frequency_forecaster.py` | เป็นการนับความถี่ถ่วงน้ำหนัก ไม่ใช่โมเดลที่เทรน |
+| `src/rag_retriever.py` | `src/past_exam_lookup.py` | ค้นตาม metadata ไม่ใช่ RAG แบบ vector |
+| `data/reports/forecast_2570.*` | `data/reports/topic_blueprint_2570.*` | เป็นผังสำหรับฝึก ไม่ใช่การทำนายที่พิสูจน์แล้ว |
+| `PROJECT_MEMORY.md` | `docs/DEV_NOTES.md` | ตัดคำว่า "Release-Ready" / "Trained" ที่เกินจริงออก |

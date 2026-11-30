@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from src.dedup import GLOBAL_STEM_REGISTRY
 from src.diversity import format_few_shot_block, sample_diversity_directive
-from src.rag_retriever import get_rag_bank, is_too_similar_to_rag
+from src.past_exam_lookup import get_past_exam_bank, is_too_similar_to_reference
 from src.llm_router import (
     JobCancelledError,
     check_cancelled,
@@ -23,7 +23,7 @@ from src.llm_router import (
     recommend_workers,
     set_ai_activity,
 )
-from src.model import (
+from src.frequency_forecaster import (
     ExamSlot,
     allocate_blueprint_slots,
     load_curriculum,
@@ -379,7 +379,7 @@ def generate_verified_slot(
     )
     _, diversity_hint = sample_diversity_directive(slot.chapter_id, used_archetypes=used_archetypes)
     few_shot_block = format_few_shot_block(slot.chapter_id, k=1)
-    rag_block, rag_ids, rag_stems = get_rag_bank().format_rag_context(
+    rag_block, rag_ids, rag_stems = get_past_exam_bank().format_reference_context(
         chapter_id=slot.chapter_id,
         sub_skill_id=slot.sub_skill_id,
         difficulty_level=difficulty_level,
@@ -536,10 +536,10 @@ def generate_verified_slot(
             f"รัน SymPy ตรวจคำตอบข้อ {slot.slot_number}",
             f"เช็กสมการ + 5 Global Gates + LaTeX ({ctx['chapter_th']})",
         )
-        # Anti-Copy Guard: ensure generated stem didn't copy retrieved Historical RAG reference
-        if rag_stems and is_too_similar_to_rag(draft.stem_latex, rag_stems, threshold=0.60):
+        # Anti-Copy Guard: ensure generated stem didn't copy retrieved past-exam reference
+        if rag_stems and is_too_similar_to_reference(draft.stem_latex, rag_stems, threshold=0.60):
             last_error = "โจทย์คล้ายกับตัวอย่างอ้างอิงในคลังข้อสอบเก่ามากเกินไป กรุณาเปลี่ยนสถานการณ์และโครงสร้างสมการใหม่ทั้งหมด"
-            print(f"[gen] slot={slot.slot_number} RETRY (RAG Anti-Copy Guard)", flush=True)
+            print(f"[gen] slot={slot.slot_number} RETRY (Past-Exam Anti-Copy Guard)", flush=True)
             time.sleep(0.1)
             continue
         ver = verify_generated_question(
@@ -754,7 +754,7 @@ def generate_verified_batch(
             seeded_slots.add(slot.slot_number)
             seed_by_slot[slot.slot_number] = seed_obj
         _, div_hint = sample_diversity_directive(slot.chapter_id, used_archetypes=batch_used)
-        rag_exs = get_rag_bank().retrieve_examples(
+        rag_exs = get_past_exam_bank().retrieve_examples(
             chapter_id=slot.chapter_id,
             sub_skill_id=slot.sub_skill_id,
             difficulty_level=difficulty_level,
@@ -769,7 +769,7 @@ def generate_verified_batch(
             snip = str(ex.get("stem_latex") or "").replace("\n", " ").strip()[:160]
             yr = ex.get("exam_year_be") or "เก่า"
             trap_s = str(ex.get("key_trap") or "").strip()
-            rag_hint = f" | RAG อ้างอิง [ปี {yr}] (ห้ามลอก ให้ดัดแปลงใหม่): {snip}" + (f" (จุดหลอก: {trap_s})" if trap_s else "")
+            rag_hint = f" | ข้อสอบเก่าอ้างอิง [ปี {yr}] (ห้ามลอก ให้ดัดแปลงใหม่): {snip}" + (f" (จุดหลอก: {trap_s})" if trap_s else "")
         seed_hint = (
             f" | SymPy-Seed (ใช้ตัวเลขนี้ได้ตรงๆ): {seed_obj.params_description_th} "
             f"| sympy_code_ref: {seed_obj.sympy_code.replace(chr(10), '; ')}"
@@ -826,8 +826,8 @@ def generate_verified_batch(
         for slot, raw_draft in zip(batch_slots, batch_draft.items):
             draft = _sanitize_draft(raw_draft)
             slot_rag_stems = rag_stems_by_slot.get(slot.slot_number, [])
-            if slot_rag_stems and is_too_similar_to_rag(draft.stem_latex, slot_rag_stems, threshold=0.60):
-                print(f"[gen-batch] slot={slot.slot_number} SKIP (RAG Anti-Copy Guard) -> will repair", flush=True)
+            if slot_rag_stems and is_too_similar_to_reference(draft.stem_latex, slot_rag_stems, threshold=0.60):
+                print(f"[gen-batch] slot={slot.slot_number} SKIP (Past-Exam Anti-Copy Guard) -> will repair", flush=True)
                 continue
             ver = verify_generated_question(
                 stem_latex=draft.stem_latex,

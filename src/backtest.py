@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from src.model import (
+from src.frequency_forecaster import (
     ModelHyperparams,
     ModelMode,
     allocate_blueprint_slots,

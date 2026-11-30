@@ -9,7 +9,7 @@ from pathlib import Path
 
 from src.backtest import load_jsonl_dataset, run_walk_forward_ablation
 from src.generator import generate_mock_exam
-from src.model import (
+from src.frequency_forecaster import (
     ModelMode,
     allocate_blueprint_slots,
     build_trap_bank,
@@ -37,7 +37,7 @@ def render_forecast_markdown(
     n_questions: int,
 ) -> str:
     lines = [
-        f"# A-Level Math 1 (ปี {target_year_be}) Forecast Report",
+        f"# A-Level Math 1 (ปี {target_year_be}) Topic Blueprint — weighted frequency of past exams, not a proven prediction",
         f"- **Model Mode:** `{mode}`",
         f"- **Training Questions Loaded:** `{n_questions}`",
         "",
@@ -105,8 +105,8 @@ def cmd_forecast(args: argparse.Namespace) -> int:
     slots = allocate_blueprint_slots(probs, cross_topic_pairs=cross_pairs)
 
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    out_json = REPORTS_DIR / f"forecast_{args.target_year}.json"
-    out_md = REPORTS_DIR / f"forecast_{args.target_year}.md"
+    out_json = REPORTS_DIR / f"topic_blueprint_{args.target_year}.json"
+    out_md = REPORTS_DIR / f"topic_blueprint_{args.target_year}.md"
 
     payload = {
         "target_year_be": args.target_year,
@@ -121,7 +121,7 @@ def cmd_forecast(args: argparse.Namespace) -> int:
         render_forecast_markdown(args.target_year, mode, probs, slots, cross_pairs, len(questions)),
         encoding="utf-8",
     )
-    print(f"Saved forecast ({mode}) -> {out_json} and {out_md}")
+    print(f"Saved topic blueprint ({mode}) -> {out_json} and {out_md}")
     return 0
 
 

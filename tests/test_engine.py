@@ -3,7 +3,7 @@
 from collections import Counter
 
 from src.backtest import run_walk_forward_ablation
-from src.model import (
+from src.frequency_forecaster import (
     allocate_blueprint_slots,
     load_curriculum,
     predict_subskill_distribution,

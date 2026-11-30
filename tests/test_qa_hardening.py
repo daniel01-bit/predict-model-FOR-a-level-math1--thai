@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from src.model import allocate_blueprint_slots, predict_subskill_distribution
+from src.frequency_forecaster import allocate_blueprint_slots, predict_subskill_distribution
 from src.schema import QuestionFormat, load_syllabus
 from src.sympy_seeds import generate_verified_seed
 from src.verifier import check_latex_and_choice_quality, run_sympy_code
