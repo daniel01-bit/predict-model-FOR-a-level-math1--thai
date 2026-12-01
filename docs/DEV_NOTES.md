@@ -1,0 +1,43 @@
+# DEV_NOTES.md — Predict A-Level Math 1 (development notes)
+
+> Renamed from `PROJECT_MEMORY.md`. Earlier versions of this file used labels such as
+> "Release-Ready", "Trained" and "Neuro-Symbolic". They overstated the status: nothing is
+> trained, generated-question quality has never been measured, and the forecast is a weighted
+> frequency count tested on only 4 exams. See `README.md` (Current Status) and `ROADMAP.md`.
+
+**Project Name:** `Predict A-Level Math 1`
+**Status:** working prototype; question quality not yet evaluated
+**Last Updated:** `2026-11-30`
+
+---
+
+## 1. Core Objective
+- Weighted sub-skill frequency model (`src/frequency_forecaster.py`) that lays out a 30-question blueprint from past exams, checked with a walk-forward backtest (`src/backtest.py`).
+- LLM-written mock questions whose answer keys are checked by SymPy code (`src/sympy_seeds.py`, `src/verifier.py`), with an optional LLM logic audit, exported to a web quiz or an A4 PDF.
+
+---
+
+## 2. Non-Goals
+- ❌ No LLM fine-tuning (Small-N exam banks risk verbatim memorization instead of synthesis).
+- ❌ No naive equal-weight pooling across curriculum regimes (IPST 2560 vs legacy Saman/Ent).
+- ❌ No unverified LLM math answers shipped to users (every item must pass the SymPy and rule checks; note the LLM logic audit currently fails open, see ROADMAP.md).
+
+---
+
+## 3. Tech Stack & Hard Constraints
+- **Core Stack:** Python 3.15, FastAPI, Uvicorn, Pydantic v2, SymPy, `google-genai`, Multi-Provider HTTP Router (Gemini/OpenAI/Anthropic/OpenRouter/Ollama), Headless Chromium/Edge PDF Rendering, `pytest`
+- **Blueprint Constraint (MyTCAS A-Level 61):** 30 questions (25 MCQ × 3 pts + 5 Numeric × 5 pts = 100 pts) across 4 strands (`15-17`, `3-5`, `6-8`, `2-4`).
+- **Zero-Leakage Constraint:** Both model fitting (`exam_year_be < target_year_be`) and `expected_hits` probability scaling in `backtest.py` use strictly historical training folds.
+
+---
+
+## 4. Build Phases (code written; quality evaluation not started)
+- `[x]` **Phase 1 (v1.0):** Closed Syllabus 2560 Taxonomy (`config/syllabus_2560.json`), IPST 2560 Curriculum DB (`data/curriculum/ipst_2560_curriculum.json`), Pydantic Contracts (`src/schema.py`), Multimodal PDF Ingestion (`src/ingest.py`), Tier 1 ingested (**115 real A-Level 2566–2569 questions**).
+- `[x]` **Phase 2 (v1.5):** Tier 3 ingested (**109 real legacy Saman/chapter questions**, total **224 parsed questions** in `287.4 KB` JSONL).
+- `[x]` **Phase 3 (v2.0):** Zero-Leakage Walk-Forward Ablation Backtest (`src/backtest.py`) — **`model_c_full_3tier` beats a uniform baseline** on `Recall@15` and `Brier Score` (log-loss is worse; hyperparameters were tuned on the same test years) -> topic blueprint for 2570 (`data/reports/topic_blueprint_2570.md`).
+- `[x]` **Phase 4 (v3.0):** SymPy-First Seeders (`src/sympy_seeds.py`), Sandboxed Persistent SymPy Worker (`src/verifier.py`), Multi-Provider Circuit-Breaker Router (`src/llm_router.py`), A-Level 61 Parallel PDF Renderer (`src/pdf_renderer.py`), and Gemini-Dark Interactive Dashboard (`src/server.py`, `web/index.html`).
+
+---
+
+## 5. Next Immediate Action
+- Follow `ROADMAP.md` Phase 1: measure generated-question quality before adding features.

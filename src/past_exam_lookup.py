@@ -1,4 +1,4 @@
-"""Zero-dependency Metadata-Indexed Historical RAG Retriever for A-Level Math 1.
+"""Past-exam example lookup (metadata index, NOT embedding/vector RAG) for A-Level Math 1.
 
 Indexes parsed historical exams (`data/parsed/tier1.jsonl` + `data/parsed/tier3.jsonl`)
 in memory (<1 ms lookup) to provide diverse, difficulty-aligned style examples and
@@ -27,8 +27,8 @@ def _normalize_for_copy_check(text: str) -> str:
     return t
 
 
-def is_too_similar_to_rag(candidate_stem: str, rag_stems: list[str], threshold: float = 0.60) -> bool:
-    """Anti-copy guard: return True if generated stem copies a retrieved RAG reference too closely."""
+def is_too_similar_to_reference(candidate_stem: str, rag_stems: list[str], threshold: float = 0.60) -> bool:
+    """Anti-copy guard: return True if generated stem copies a retrieved past-exam reference too closely."""
     if not candidate_stem or not rag_stems:
         return False
     norm_cand = _normalize_for_copy_check(candidate_stem)
@@ -43,8 +43,8 @@ def is_too_similar_to_rag(candidate_stem: str, rag_stems: list[str], threshold: 
     return False
 
 
-class HistoricalRAGBank:
-    """In-memory structured RAG index over Tier 1 (A-Level) + Tier 3 (Saman/PAT1) questions."""
+class PastExamBank:
+    """In-memory metadata index over Tier 1 (A-Level) + Tier 3 (Saman/PAT1) questions."""
 
     def __init__(self, paths: list[Path] | None = None) -> None:
         self._paths = paths or [TIER1_PATH, TIER3_PATH]
@@ -213,7 +213,7 @@ class HistoricalRAGBank:
                     chosen_ids.add(q["question_id"])
         return chosen
 
-    def format_rag_context(
+    def format_reference_context(
         self,
         chapter_id: str,
         sub_skill_id: str = "",
@@ -221,7 +221,7 @@ class HistoricalRAGBank:
         k: int = 2,
         exclude_ids: set[str] | None = None,
     ) -> tuple[str, list[str], list[str]]:
-        """Build a compact Thai+LaTeX RAG prompt section + return (prompt_block, used_ids, ref_stems)."""
+        """Build a compact Thai+LaTeX past-exam prompt section + return (prompt_block, used_ids, ref_stems)."""
         examples = self.retrieve_examples(
             chapter_id=chapter_id,
             sub_skill_id=sub_skill_id,
@@ -251,7 +251,7 @@ class HistoricalRAGBank:
                     break
 
         lines = [
-            "HISTORICAL RAG STYLE & TRAP INSPIRATION (จากคลังข้อสอบจริง — ห้ามลอกตัวเลขหรือสถานการณ์เดิม ให้ดัดแปลงโครงสร้างใหม่ทั้งหมด):"
+            "PAST-EXAM STYLE & TRAP INSPIRATION (จากคลังข้อสอบจริง — ห้ามลอกตัวเลขหรือสถานการณ์เดิม ให้ดัดแปลงโครงสร้างใหม่ทั้งหมด):"
         ]
         for idx, e in enumerate(examples, start=1):
             yr = e.get("exam_year_be") or "ย้อนหลัง"
@@ -271,14 +271,14 @@ class HistoricalRAGBank:
         return "\n".join(lines), used_ids, ref_stems
 
 
-_DEFAULT_BANK: HistoricalRAGBank | None = None
+_DEFAULT_BANK: PastExamBank | None = None
 _BANK_LOCK = threading.Lock()
 
 
-def get_rag_bank() -> HistoricalRAGBank:
+def get_past_exam_bank() -> PastExamBank:
     global _DEFAULT_BANK
     if _DEFAULT_BANK is None:
         with _BANK_LOCK:
             if _DEFAULT_BANK is None:
-                _DEFAULT_BANK = HistoricalRAGBank()
+                _DEFAULT_BANK = PastExamBank()
     return _DEFAULT_BANK

@@ -1,4 +1,4 @@
-# A-Level Math 1 (ปี 2570) Forecast Report
+# A-Level Math 1 (ปี 2570) Topic Blueprint — weighted frequency of past exams, not a proven prediction
 - **Model Mode:** `model_c_full_3tier`
 - **Training Questions Loaded:** `224`
 

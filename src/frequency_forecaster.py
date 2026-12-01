@@ -1,4 +1,4 @@
-"""3-Tier Weighted Multi-Source Forecasting Model for A-Level Math 1."""
+"""Weighted sub-skill frequency forecaster (no ML training, no LLM) for A-Level Math 1."""
 
 from __future__ import annotations
 
