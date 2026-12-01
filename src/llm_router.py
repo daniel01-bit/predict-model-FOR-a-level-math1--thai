@@ -10,6 +10,8 @@ Includes:
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import os
 import re
@@ -38,7 +40,45 @@ def check_cancelled(cancel_event: threading.Event | None) -> None:
         raise JobCancelledError("Job cancelled by user")
 
 # Runtime overrides set from the dashboard UI (kept in-process; never logged)
+# Process-wide keys: ONLY for the single-user local FastAPI server (`src/server.py`).
+# Multi-user front ends (Streamlit Cloud) must never write here, because every session
+# on the same server process would see the key. Use `scoped_api_keys()` instead.
 RUNTIME_API_KEYS: dict[str, str] = {}
+
+# Per-request / per-session keys. When set (even to an empty dict), RUNTIME_API_KEYS is ignored.
+_SCOPED_API_KEYS: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
+    "scoped_api_keys", default=None
+)
+# When False, the Ollama provider is hidden and refused (public multi-user deployments).
+_OLLAMA_ALLOWED: contextvars.ContextVar[bool] = contextvars.ContextVar("ollama_allowed", default=True)
+
+
+@contextlib.contextmanager
+def scoped_api_keys(keys: dict[str, str] | None, allow_ollama: bool = True):
+    """Use `keys` (one user's own keys) for every LLM call made in this context.
+
+    Worker threads must be started with `contextvars.copy_context().run` to inherit the scope
+    (see `submit_in_context`).
+    """
+    clean = {k: v.strip() for k, v in (keys or {}).items() if k in PROVIDER_CATALOG and v and v.strip()}
+    if not allow_ollama:
+        clean.pop("ollama", None)
+    t_keys = _SCOPED_API_KEYS.set(clean)
+    t_oll = _OLLAMA_ALLOWED.set(allow_ollama)
+    try:
+        yield
+    finally:
+        _SCOPED_API_KEYS.reset(t_keys)
+        _OLLAMA_ALLOWED.reset(t_oll)
+
+
+def submit_in_context(executor, fn, *args, **kwargs):
+    """`executor.submit` that carries the caller's key scope into the worker thread."""
+    return executor.submit(contextvars.copy_context().run, fn, *args, **kwargs)
+
+
+def is_ollama_allowed() -> bool:
+    return _OLLAMA_ALLOWED.get()
 
 _ENV_LOADED = False
 _ENV_LOCK = threading.Lock()
@@ -417,7 +457,13 @@ def _load_env_files() -> None:
 
 def get_api_key(provider: str) -> str | None:
     _load_env_files()
-    if provider in RUNTIME_API_KEYS and RUNTIME_API_KEYS[provider].strip():
+    if provider == "ollama" and not is_ollama_allowed():
+        return None
+    scoped = _SCOPED_API_KEYS.get()
+    if scoped is not None:
+        if scoped.get(provider):
+            return scoped[provider]
+    elif provider in RUNTIME_API_KEYS and RUNTIME_API_KEYS[provider].strip():
         return RUNTIME_API_KEYS[provider].strip()
     spec = PROVIDER_CATALOG.get(provider)
     if not spec:
@@ -493,6 +539,8 @@ def list_provider_status() -> list[dict]:
     _load_env_files()
     result: list[dict] = []
     for pid, spec in PROVIDER_CATALOG.items():
+        if pid == "ollama" and not is_ollama_allowed():
+            continue
         if pid == "ollama":
             base_url = get_api_key("ollama") or "http://localhost:11434"
             live_models = _discover_ollama_models(base_url)
@@ -590,6 +638,8 @@ def generate_structured_json(
 ) -> T:
     """Generate and validate a Pydantic-structured response from any configured provider."""
     check_cancelled(cancel_event)
+    if provider == "ollama" and not is_ollama_allowed():
+        raise RuntimeError("Ollama is disabled on this deployment.")
     if provider == "gemini":
         api_key = get_api_key("gemini")
         if not api_key:

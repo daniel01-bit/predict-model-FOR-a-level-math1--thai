@@ -27,7 +27,7 @@ from src.llm_router import (
     PROVIDER_CATALOG,
     get_quota_status,
     list_provider_status,
-    set_runtime_api_key,
+    scoped_api_keys,
 )
 from src.frequency_forecaster import (
     build_trap_bank,
@@ -117,15 +117,35 @@ PI_DIGITS = (
 
 
 def _sync_streamlit_secrets() -> None:
+    """Expose the app owner's Streamlit secrets as environment variables (owner-level fallback).
+
+    Never writes to the router's process-wide RUNTIME_API_KEYS.
+    """
     try:
         for pid, spec in PROVIDER_CATALOG.items():
             env_var = spec["env_var"]
+            if pid == "ollama":
+                continue
             if env_var in st.secrets and str(st.secrets[env_var]).strip():
-                val = str(st.secrets[env_var]).strip()
-                os.environ.setdefault(env_var, val)
-                set_runtime_api_key(pid, val)
+                os.environ.setdefault(env_var, str(st.secrets[env_var]).strip())
     except Exception:
         pass
+
+
+def _ollama_enabled() -> bool:
+    """Ollama runs LLM-written code fetched from an arbitrary URL; allow it only on a private, local run.
+
+    Off unless the operator sets ENABLE_OLLAMA=1 in the environment (not in Streamlit secrets,
+    so it cannot be switched on by accident on Streamlit Community Cloud).
+    """
+    return os.getenv("ENABLE_OLLAMA", "").strip() == "1"
+
+
+def _session_api_keys() -> dict[str, str]:
+    """API keys typed by THIS browser session only (st.session_state is per session)."""
+    if "user_api_keys" not in st.session_state:
+        st.session_state.user_api_keys = {}
+    return st.session_state.user_api_keys
 
 
 @st.cache_resource(show_spinner=False)
@@ -574,9 +594,9 @@ def _show_user_guide_dialog() -> None:
 - **Anthropic Claude:** ขอคีย์ที่ [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys) → ใส่ช่อง `ANTHROPIC_API_KEY`
 - **OpenRouter:** ขอคีย์ที่ [openrouter.ai/keys](https://openrouter.ai/keys) → ใส่ช่อง `OPENROUTER_API_KEY`
 
-**Local Ollama (รันฟรีบนเครื่อง 100% — ใช้เมื่อรันบนเครื่องตัวเอง)**
+**Local Ollama (เฉพาะตอนรันบนเครื่องตัวเอง — ปิดไว้บนเว็บสาธารณะ)**
 1. ติดตั้งจาก [ollama.com](https://ollama.com) แล้วรัน `ollama pull qwen3.5:4b`
-2. เปิดโปรแกรม Ollama ทิ้งไว้ ระบบจะตรวจเจออัตโนมัติผ่าน `http://localhost:11434`
+2. รันแอปด้วย `ENABLE_OLLAMA=1 streamlit run streamlit_app.py` (ถ้า Ollama ไม่ได้อยู่ที่ `http://localhost:11434` ให้ตั้ง `OLLAMA_BASE_URL` ใน `.env`)
             """
         )
 
@@ -588,6 +608,12 @@ def main() -> None:
         layout="centered",
     )
     _sync_streamlit_secrets()
+    # Every LLM call in this script run uses only this session's keys (plus the owner's secrets).
+    with scoped_api_keys(_session_api_keys(), allow_ollama=_ollama_enabled()):
+        _render_app()
+
+
+def _render_app() -> None:
 
     # Session state machine matching web/index.html: home | difficulty | result
     if "view" not in st.session_state:
@@ -639,16 +665,23 @@ def main() -> None:
 
     with top_r:
         with st.popover("API Keys", use_container_width=True):
-            st.caption("ตั้งค่า API Key (เก็บในเซสชันนี้เท่านั้น)")
+            st.caption("ตั้งค่า API Key (เก็บในเซสชันนี้เท่านั้น ผู้ใช้คนอื่นมองไม่เห็นและใช้ไม่ได้ ปิดแท็บแล้วหายไป)")
             for p in providers:
+                if p["id"] == "ollama":
+                    # Never accept a URL from the browser: the server would run code returned by it.
+                    continue
                 val = st.text_input(
                     f"{p['label']} ({p['env_var']})",
-                    type="default" if p["id"] == "ollama" else "password",
-                    placeholder="http://localhost:11434" if p["id"] == "ollama" else "วาง API Key ที่นี่...",
+                    type="password",
+                    placeholder="วาง API Key ที่นี่...",
                     key=f"input_key_{p['id']}",
                 )
                 if st.button(f"บันทึก {p['label']}", key=f"save_key_{p['id']}", use_container_width=True):
-                    set_runtime_api_key(p["id"], val)
+                    keys = _session_api_keys()
+                    if val.strip():
+                        keys[p["id"]] = val.strip()
+                    else:
+                        keys.pop(p["id"], None)
                     st.success(f"บันทึก {p['label']} แล้ว")
                     st.rerun()
 

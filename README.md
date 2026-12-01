@@ -89,6 +89,12 @@ python -m pytest -q         # 37 tests
 
 The SymPy subprocess sandbox is fine for local use but is **not** safe for untrusted multi-user hosting; Python `exec()` restrictions can be escaped. For public deployment, run the worker in a container with no network, read-only filesystem, and CPU/memory limits.
 
+Public Streamlit app hardening (2026-12-01):
+
+- **API keys are per browser session.** Keys typed into the Streamlit app are kept in `st.session_state` and passed to the router through `scoped_api_keys()`; they are never written to the process-wide `RUNTIME_API_KEYS`, so other visitors cannot use them. (`RUNTIME_API_KEYS` remains only for the single-user local FastAPI server.)
+- **Ollama is off by default** in the Streamlit app, and the app never accepts an Ollama URL from the browser, because the server would run SymPy code returned by that URL. To use Ollama on your own machine: `ENABLE_OLLAMA=1 streamlit run streamlit_app.py`, with `OLLAMA_BASE_URL` in `.env` if it is not on `localhost:11434`.
+- Remaining risk: code written by a cloud LLM still runs in the `exec()` sandbox, so a prompt-injected model could try to escape it. The container isolation above is still needed for a fully trusted public deployment.
+
 ### Human vs. AI Roles
 
 | Human (author) | AI coding assistant |

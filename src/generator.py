@@ -22,6 +22,7 @@ from src.llm_router import (
     recommend_batch_size,
     recommend_workers,
     set_ai_activity,
+    submit_in_context,
 )
 from src.frequency_forecaster import (
     ExamSlot,
@@ -930,7 +931,8 @@ def generate_verified_batch(
     elif missing_slots:
         with ThreadPoolExecutor(max_workers=min(4, len(missing_slots))) as repair_pool:
             repair_futs = {
-                repair_pool.submit(
+                submit_in_context(
+                    repair_pool,
                     generate_verified_slot,
                     slot,
                     trap_bank.get(slot.sub_skill_id, []),
@@ -1052,7 +1054,8 @@ def generate_mock_exam(
             on_progress(completed, total, remaining_slots[0])
         with ThreadPoolExecutor(max_workers=workers) as pool_exec:
             future_map = {
-                pool_exec.submit(
+                submit_in_context(
+                    pool_exec,
                     generate_verified_batch,
                     chunk,
                     trap_bank,
