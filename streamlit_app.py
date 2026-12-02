@@ -12,6 +12,8 @@ Layout & Flow parity with web/index.html:
 
 from __future__ import annotations
 
+import html
+import json
 import os
 import random
 import re
@@ -82,34 +84,54 @@ MODE_LABELS = {
     "mock_test": ("MOCK-TEST", "30 ข้อ • A-Level 70"),
 }
 
+# 7 Languages x 3 Greetings = 21 Randomized Greetings (exact parity with web/index.html)
 GREETINGS = [
     ("TH", "เราจะเริ่มจากตรงไหนก่อนดี"),
     ("TH", "พร้อมลุยข้อสอบ A-Level คณิต 1 วันนี้ไหม"),
     ("TH", "เลือกโหมดด้านล่าง แล้วมาวัดฝีมือกันเลย"),
     ("DE", "Wo sollen wir anfangen?"),
     ("DE", "Bereit für die nächste Mathe-Challenge?"),
+    ("DE", "Lass uns heute eine neue Prüfung simulieren"),
     ("EN", "Where should we start?"),
     ("EN", "Ready to tackle A-Level Math today?"),
+    ("EN", "Pick a test mode and let's begin"),
     ("FR", "Par où commençons-nous ?"),
     ("FR", "Prêt pour un défi de mathématiques ?"),
+    ("FR", "Choisis un mode d'examen pour démarrer"),
     ("RU", "С чего начнём сегодня?"),
+    ("RU", "Готовы решить новый тест по математике?"),
+    ("RU", "Выберите режим и приступим к задаче"),
     ("ZH", "我们从哪里开始？"),
     ("ZH", "准备好挑战今天的数学模拟题了吗？"),
+    ("ZH", "选一种模式，马上开始演练"),
     ("JA", "どこから始めましょうか？"),
     ("JA", "今日の数学模試に挑戦しますか？"),
+    ("JA", "モードを選んで始めましょう"),
 ]
 
+# 7 Languages x 3 Challenging Greetings (active on Difficulty Picker step)
 CHALLENGE_GREETINGS = [
     ("TH", "แน่จริงก็เลื่อนไป Level 3 สิ"),
     ("TH", "ไหวแค่ไหน... ลองเลือกระดับความโหดดูเลย"),
     ("TH", "กล้าท้าชนโจทย์คัดแยกคะแนนไหมล่ะ"),
     ("DE", "Traust du dich an Level 3 heran?"),
+    ("DE", "Wie hart darf die Prüfung heute sein?"),
+    ("DE", "Zeig mir, was du wirklich draufhast"),
     ("EN", "Dare to slide it all the way to Level 3?"),
+    ("EN", "How tough do you think you are?"),
     ("EN", "Pick your pain. Prove your math."),
     ("FR", "Oses-tu tenter le niveau 3 ?"),
+    ("FR", "Jusqu'où iras-tu dans la difficulté ?"),
+    ("FR", "Montre-moi ce que tu vaux vraiment"),
     ("RU", "Рискнёшь выбрать 3-й уровень?"),
+    ("RU", "Насколько сложные задачи ты потянешь?"),
+    ("RU", "Докажи, что тебе это по зубам"),
     ("ZH", "敢直接拉到 Level 3 挑战吗？"),
+    ("ZH", "你的数学极限到底在哪里？"),
+    ("ZH", "选个难度，看看你有多强"),
     ("JA", "レベル3に挑む覚悟はあるか？"),
+    ("JA", "どこまで本気を出せるかな？"),
+    ("JA", "難易度を選んで、実力を証明しろ"),
 ]
 
 PI_DIGITS = (
@@ -559,10 +581,120 @@ def _inject_original_css(level: int) -> None:
     padding: 20px 24px;
     margin-bottom: 14px;
   }}
+
+  /* Seamless transparent iframe for auto-rotating multilingual greeting */
+  div[data-testid="stIFrame"] iframe,
+  div[data-testid="stCustomComponentV1"] iframe,
+  iframe[title*="streamlit"] {{
+    background: transparent !important;
+    border: none !important;
+    color-scheme: dark;
+  }}
 </style>
         """,
         unsafe_allow_html=True,
     )
+
+
+def _render_rotating_greeting(
+    pool: list[tuple[str, str]],
+    initial: tuple[str, str],
+    height: int = 136,
+    interval_ms: int = 5500,
+) -> None:
+    """Render an auto-rotating 7-language greeting matching web/index.html (zero server reruns)."""
+    items_json = json.dumps(
+        [{"lang": lang, "text": text} for lang, text in pool],
+        ensure_ascii=False,
+    ).replace("</", "<\\/")
+    init_lang, init_text = initial
+    try:
+        init_idx = pool.index(initial)
+    except ValueError:
+        init_idx = 0
+
+    snippet = f"""<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500&family=Noto+Sans+Thai:wght@500&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    color: #f8fafc;
+    font-family: 'Inter', 'Noto Sans Thai', system-ui, sans-serif;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }}
+  .wrap {{
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 8px;
+    padding: 4px 8px;
+  }}
+  .txt {{
+    font-size: clamp(24px, 5.2vw, 36px);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    color: #f8fafc;
+    transition: opacity 0.45s ease, transform 0.45s ease;
+  }}
+  .txt.fading {{
+    opacity: 0;
+    transform: translateY(6px);
+  }}
+  .lang {{
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #9ca3af;
+    opacity: 0.72;
+    transition: opacity 0.45s ease;
+  }}
+  .lang.fading {{
+    opacity: 0;
+  }}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="gTxt" class="txt">{html.escape(init_text)}</div>
+    <div id="gLang" class="lang">{html.escape(init_lang)}</div>
+  </div>
+  <script>
+    const POOL = {items_json};
+    let lastIdx = {init_idx};
+    const elTxt = document.getElementById("gTxt");
+    const elLang = document.getElementById("gLang");
+    function rotate() {{
+      if (!POOL.length) return;
+      let idx = Math.floor(Math.random() * POOL.length);
+      if (idx === lastIdx) idx = (idx + 1) % POOL.length;
+      lastIdx = idx;
+      elTxt.classList.add("fading");
+      elLang.classList.add("fading");
+      setTimeout(() => {{
+        elTxt.textContent = POOL[idx].text;
+        elLang.textContent = POOL[idx].lang;
+        elTxt.classList.remove("fading");
+        elLang.classList.remove("fading");
+      }}, 320);
+    }}
+    setInterval(rotate, {int(interval_ms)});
+  </script>
+</body>
+</html>"""
+    components.html(snippet, height=height, scrolling=False)
 
 
 def _render_pi_donut_html(accent: str, bright: str) -> str:
@@ -876,16 +1008,7 @@ def _render_app() -> None:
 
     # ================= VIEW 1: HOME (Exact 3 Stacked Floating Oval Pills) =================
     if st.session_state.view == "home":
-        lang_code, greet_text = st.session_state.greeting
-        st.markdown(
-            f"""
-<div class="greeting-wrap">
-  <div class="greeting-text">{greet_text}</div>
-  <div class="lang-tag">{lang_code}</div>
-</div>
-            """,
-            unsafe_allow_html=True,
-        )
+        _render_rotating_greeting(GREETINGS, st.session_state.greeting, height=150)
         if st.button(
             "QUESTION\nสุ่มโจทย์ 1 ข้อ ทำและตรวจคำตอบบนหน้าเว็บทันที",
             key="pill_question",
@@ -939,15 +1062,13 @@ def _render_app() -> None:
     if st.session_state.view == "difficulty":
         mode = st.session_state.pending_mode or "mock_test"
         mode_title, mode_badge = MODE_LABELS[mode]
-        c_lang, c_text = st.session_state.challenge_greeting
         stage_holder = st.empty()
         with stage_holder.container():
+            _render_rotating_greeting(
+                CHALLENGE_GREETINGS, st.session_state.challenge_greeting, height=125
+            )
             st.markdown(
                 f"""
-<div class="greeting-wrap" style="margin:36px 0 26px;">
-  <div class="greeting-text">{c_text}</div>
-  <div class="lang-tag">{c_lang}</div>
-</div>
 <div class="diff-card">
   <div class="diff-meta-row">
     <span class="diff-chip">{mode_title} • {mode_badge}</span>
