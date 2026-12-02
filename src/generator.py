@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import threading
 import time
@@ -12,6 +13,7 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from src import run_log
 from src.dedup import GLOBAL_STEM_REGISTRY
 from src.diversity import format_few_shot_block, sample_diversity_directive
 from src.past_exam_lookup import get_past_exam_bank, is_too_similar_to_reference
@@ -84,6 +86,15 @@ DIFFICULTY_LEVEL_PROFILES: dict[int, dict] = {
         ),
     },
 }
+
+
+# Bump this whenever a generation/audit prompt changes, so run logs can compare prompt versions.
+PROMPT_VERSION = "2026-12-02.1"
+
+
+def audit_fail_open() -> bool:
+    """Old behaviour (treat an unreachable auditor as a pass) only when AUDIT_FAIL_OPEN=1."""
+    return os.environ.get("AUDIT_FAIL_OPEN", "").strip() == "1"
 
 
 def get_difficulty_profile(level: int) -> dict:
@@ -229,8 +240,14 @@ def audit_math_logic_batch(
     except JobCancelledError:
         raise
     except Exception as exc:
-        print(f"[audit] warning: logic auditor skipped ({exc})", flush=True)
-        return {slot.slot_number: (True, "") for slot, _ in candidates}
+        run_log.bump("audit_error")
+        if audit_fail_open():
+            print(f"[audit] warning: logic auditor skipped, AUDIT_FAIL_OPEN=1 ({exc})", flush=True)
+            return {slot.slot_number: (True, "") for slot, _ in candidates}
+        # Fail closed: an item the auditor never saw has not passed the audit.
+        print(f"[audit] auditor unavailable -> items NOT accepted ({exc})", flush=True)
+        reason = f"logic audit unavailable ({type(exc).__name__})"
+        return {slot.slot_number: (False, reason) for slot, _ in candidates}
 
 
 class GeneratedQuestionDraft(BaseModel):
@@ -459,6 +476,7 @@ def generate_verified_slot(
     last_draft_summary = ""
     for attempt in range(effective_retries + 1):
         check_cancelled(cancel_event)
+        run_log.bump("solo_attempts")
         set_ai_activity(
             "working",
             f"แต่งโจทย์ข้อ {slot.slot_number} • {ctx['chapter_th']}",
@@ -507,6 +525,7 @@ def generate_verified_slot(
         except ValidationError as val_exc:
             check_cancelled(cancel_event)
             last_error = f"Invalid/truncated JSON output: {str(val_exc)[:180]}"
+            run_log.bump("json_invalid")
             set_ai_activity(
                 "working",
                 f"ข้อ {slot.slot_number} JSON ไม่ครบ • กำลังให้แก้ใหม่",
@@ -522,6 +541,7 @@ def generate_verified_slot(
             stem_ok, stem_err = verify_seed_numbers_in_stem(seed_obj, draft.stem_latex)
             if not stem_ok:
                 last_error = stem_err or "Stem altered seed parameters"
+                run_log.bump("stem_gate_fail")
                 print(f"[gen] slot={slot.slot_number} RETRY (StemGate): {last_error}", flush=True)
                 time.sleep(0.1)
                 continue
@@ -540,6 +560,7 @@ def generate_verified_slot(
         # Anti-Copy Guard: ensure generated stem didn't copy retrieved past-exam reference
         if rag_stems and is_too_similar_to_reference(draft.stem_latex, rag_stems, threshold=0.60):
             last_error = "โจทย์คล้ายกับตัวอย่างอ้างอิงในคลังข้อสอบเก่ามากเกินไป กรุณาเปลี่ยนสถานการณ์และโครงสร้างสมการใหม่ทั้งหมด"
+            run_log.bump("anti_copy_reject")
             print(f"[gen] slot={slot.slot_number} RETRY (Past-Exam Anti-Copy Guard)", flush=True)
             time.sleep(0.1)
             continue
@@ -585,7 +606,9 @@ def generate_verified_slot(
                     model_name=model_name,
                     cancel_event=cancel_event,
                 )
-                is_logical, logic_issue = audit_map.get(slot.slot_number, (True, ""))
+                is_logical, logic_issue = audit_map.get(
+                    slot.slot_number, (audit_fail_open(), "auditor returned no verdict for this item")
+                )
             else:
                 is_logical, logic_issue = True, ""
             if is_logical:
@@ -594,12 +617,26 @@ def generate_verified_slot(
                     f"[gen] slot={slot.slot_number} PASSED SymPy{' + Logic Audit' if needs_llm_audit else ' (SymPy-First Fast Gate)'} (ans={ver.computed_answer}, stars={draft.difficulty_stars})",
                     flush=True,
                 )
-                return _format_verified_item(slot, ctx, draft, ver)
+                audit_state = "passed" if needs_llm_audit else ("skipped_local" if provider == "ollama" else "skipped_seeded")
+                return _format_verified_item(
+                    slot,
+                    ctx,
+                    draft,
+                    ver,
+                    trace={
+                        "path": "solo" if _allow_fallback else "skill_fallback",
+                        "attempts": attempt + 1,
+                        "audit": audit_state,
+                        "seeded": seed_obj is not None,
+                    },
+                )
+            run_log.bump("audit_reject")
             last_error = f"Logic audit rejected: {logic_issue}"
             print(f"[gen] slot={slot.slot_number} RETRY (Logic): {logic_issue}", flush=True)
             time.sleep(0.1)
             continue
         last_error = ver.error or "Unknown verification failure"
+        run_log.bump("sympy_fail")
         set_ai_activity(
             "working",
             f"ข้อ {slot.slot_number} ไม่ผ่าน SymPy • ส่งแก้ใหม่",
@@ -627,6 +664,7 @@ def generate_verified_slot(
                     if sk != slot.sub_skill_id
                 ]
                 if alt_candidates:
+                    run_log.bump("skill_fallback")
                     alt_ch, alt_sk = random.choice(alt_candidates)
                     print(
                         f"[gen] slot={slot.slot_number} switching stubborn skill '{slot.sub_skill_id}' -> '{alt_sk}' (same strand '{slot.strand_id}')",
@@ -690,7 +728,13 @@ class GeneratedBatchDraft(BaseModel):
     items: list[GeneratedQuestionDraft] = Field(..., min_length=1)
 
 
-def _format_verified_item(slot: ExamSlot, ctx: dict, draft: GeneratedQuestionDraft, ver) -> dict:
+def _format_verified_item(
+    slot: ExamSlot,
+    ctx: dict,
+    draft: GeneratedQuestionDraft,
+    ver,
+    trace: dict | None = None,
+) -> dict:
     payload = draft.model_dump()
     if slot.question_format == QuestionFormat.MCQ_5 and payload.get("choices_latex"):
         sorted_choices, remapped_ans = sort_mcq_choices_ascending(
@@ -710,6 +754,7 @@ def _format_verified_item(slot: ExamSlot, ctx: dict, draft: GeneratedQuestionDra
         "verified_sympy": True,
         "sympy_computed_answer": ver.computed_answer,
         "max_stem_similarity": ver.max_stem_similarity,
+        "gate_trace": dict(trace or {}),
         **payload,
     }
 
@@ -828,6 +873,7 @@ def generate_verified_batch(
             draft = _sanitize_draft(raw_draft)
             slot_rag_stems = rag_stems_by_slot.get(slot.slot_number, [])
             if slot_rag_stems and is_too_similar_to_reference(draft.stem_latex, slot_rag_stems, threshold=0.60):
+                run_log.bump("anti_copy_reject")
                 print(f"[gen-batch] slot={slot.slot_number} SKIP (Past-Exam Anti-Copy Guard) -> will repair", flush=True)
                 continue
             ver = verify_generated_question(
@@ -865,6 +911,7 @@ def generate_verified_batch(
                 batch_seen_stems.append(draft.stem_latex)
                 sympy_passed.append((slot, draft, ver))
             else:
+                run_log.bump("sympy_fail")
                 print(
                     f"[gen-batch] slot={slot.slot_number} failed SymPy/Quality ({ver.error}) -> repairing solo",
                     flush=True,
@@ -878,7 +925,11 @@ def generate_verified_batch(
             if slot.slot_number in seeded_slots:
                 GLOBAL_STEM_REGISTRY.register(draft.stem_latex, slot.chapter_id, slot.sub_skill_id)
                 verified_by_slot[slot.slot_number] = _format_verified_item(
-                    slot, ctxs[slot.slot_number], draft, ver
+                    slot,
+                    ctxs[slot.slot_number],
+                    draft,
+                    ver,
+                    trace={"path": "batch", "attempts": 1, "audit": "skipped_seeded", "seeded": True},
                 )
             else:
                 audit_candidates.append((slot, draft, ver))
@@ -891,13 +942,20 @@ def generate_verified_batch(
                 cancel_event=cancel_event,
             )
             for slot, draft, ver in audit_candidates:
-                ok_logic, issue = audit_map.get(slot.slot_number, (True, ""))
+                ok_logic, issue = audit_map.get(
+                    slot.slot_number, (audit_fail_open(), "auditor returned no verdict for this item")
+                )
                 if ok_logic:
                     GLOBAL_STEM_REGISTRY.register(draft.stem_latex, slot.chapter_id, slot.sub_skill_id)
                     verified_by_slot[slot.slot_number] = _format_verified_item(
-                        slot, ctxs[slot.slot_number], draft, ver
+                        slot,
+                        ctxs[slot.slot_number],
+                        draft,
+                        ver,
+                        trace={"path": "batch", "attempts": 1, "audit": "passed", "seeded": False},
                     )
                 else:
+                    run_log.bump("audit_reject")
                     print(
                         f"[gen-batch] slot={slot.slot_number} rejected by Logic Audit ({issue}) -> repairing solo",
                         flush=True,
@@ -908,6 +966,7 @@ def generate_verified_batch(
         err_str = str(exc)
         if any(tok in err_str for tok in ("429", "RESOURCE_EXHAUSTED", "โควตารายวัน", "unavailable")):
             raise
+        run_log.bump("batch_call_failed")
         print(f"[gen-batch] batch call failed ({exc}) -> falling back to solo slots", flush=True)
 
     check_cancelled(cancel_event)
@@ -974,6 +1033,73 @@ def generate_mock_exam(
     pool: VerifiedQuestionPool | None = None,
     cancel_event: threading.Event | None = None,
     difficulty_level: int = 1,
+    run_meta: dict | None = None,
+    log_run: bool = True,
+) -> list[dict]:
+    """Generate and verify a mock exam, and record the run in ``results/runs/`` (see src/run_log.py)."""
+    run_id = run_log.new_run_id()
+    started = time.time()
+    meta = {
+        "provider": provider,
+        "model": model_name,
+        "difficulty_level": difficulty_level,
+        "n_slots": len(slots[:limit] if limit else slots),
+        "prompt_version": PROMPT_VERSION,
+        "audit_mode": "fail_open" if audit_fail_open() else "fail_closed",
+        "use_pool": use_pool,
+        **(run_meta or {}),
+    }
+    with run_log.track_run() as stats:
+        try:
+            results = _generate_mock_exam_impl(
+                slots, trap_bank, historical_stems, output_json, output_md, limit, provider,
+                model_name, max_workers, batch_size, on_progress, use_pool, pool, cancel_event,
+                difficulty_level,
+            )
+        except JobCancelledError:
+            if log_run:
+                run_log.write_run_log(
+                    run_id=run_id, started_at=started, status="cancelled", meta=meta,
+                    counters=stats.snapshot(), items=[],
+                )
+            raise
+        except Exception as exc:
+            if log_run:
+                run_log.write_run_log(
+                    run_id=run_id, started_at=started, status="failed", meta=meta,
+                    counters=stats.snapshot(), items=[], error=f"{type(exc).__name__}: {exc}",
+                )
+            raise
+        if log_run:
+            for it in results:
+                it["run_id"] = run_id
+            # Re-save so the exam JSON carries run_id (links each question to its run log line).
+            output_json.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+            path = run_log.write_run_log(
+                run_id=run_id, started_at=started, status="ok", meta=meta,
+                counters=stats.snapshot(), items=results,
+            )
+            if path is not None:
+                print(f"[run-log] saved {path}", flush=True)
+    return results
+
+
+def _generate_mock_exam_impl(
+    slots: list[ExamSlot],
+    trap_bank: dict[str, list[str]],
+    historical_stems: list[str],
+    output_json: Path,
+    output_md: Path,
+    limit: int | None,
+    provider: str,
+    model_name: str,
+    max_workers: int | None,
+    batch_size: int | None,
+    on_progress: Callable[[int, int, ExamSlot], None] | None,
+    use_pool: bool,
+    pool: VerifiedQuestionPool | None,
+    cancel_event: threading.Event | None,
+    difficulty_level: int,
 ) -> list[dict]:
     check_cancelled(cancel_event)
     target_slots = slots[:limit] if limit else slots
@@ -1008,6 +1134,7 @@ def generate_mock_exam(
                     shared_exam_stems.append(str(cached["stem_latex"]))
                 if cached.get("archetype_id"):
                     shared_used_archetypes.add(str(cached["archetype_id"]))
+                run_log.bump("pool_hits")
                 results.append(cached)
             else:
                 remaining_slots.append(slot)

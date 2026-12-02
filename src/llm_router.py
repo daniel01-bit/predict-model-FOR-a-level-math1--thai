@@ -26,6 +26,8 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel
 
+from src import run_log
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 T = TypeVar("T", bound=BaseModel)
@@ -638,6 +640,7 @@ def generate_structured_json(
 ) -> T:
     """Generate and validate a Pydantic-structured response from any configured provider."""
     check_cancelled(cancel_event)
+    run_log.bump("llm_calls")
     if provider == "ollama" and not is_ollama_allowed():
         raise RuntimeError("Ollama is disabled on this deployment.")
     if provider == "gemini":

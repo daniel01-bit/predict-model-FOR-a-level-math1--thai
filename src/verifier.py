@@ -137,6 +137,48 @@ SAFE_BUILTINS = {
     "RuntimeError": RuntimeError, "Exception": Exception,
 }
 
+# ---- OS resource limits (Linux/macOS; skipped where the `resource` module is missing, e.g. Windows) ----
+# The AST check and SAFE_BUILTINS stop most escapes; these limits cap the damage if one gets through:
+# no memory blow-ups, no writing files, no runaway CPU (per request), few open files.
+sys.dont_write_bytecode = True
+try:
+    import os as _os
+    import resource as _resource
+    import signal as _signal
+except ImportError:
+    _resource = None
+
+def _setlimit(name, soft, hard=None):
+    lim = getattr(_resource, name, None)
+    if lim is None:
+        return
+    try:
+        _resource.setrlimit(lim, (soft, soft if hard is None else hard))
+    except (ValueError, OSError):
+        pass
+
+_CPU_PER_REQUEST = 10
+if _resource is not None:
+    _mem_mb = int(_os.environ.get("SYMPY_WORKER_MAX_MB", "1024"))
+    _CPU_PER_REQUEST = int(_os.environ.get("SYMPY_WORKER_CPU_S", "10"))
+    _setlimit("RLIMIT_AS", _mem_mb * 1024 * 1024)
+    try:
+        _signal.signal(_signal.SIGXFSZ, _signal.SIG_IGN)  # a write over the limit fails instead of killing us
+    except (AttributeError, ValueError):
+        pass
+    _setlimit("RLIMIT_FSIZE", 0)
+    _setlimit("RLIMIT_NOFILE", 64)
+    _setlimit("RLIMIT_CORE", 0)
+    _sys_hard = getattr(_resource, "RLIM_INFINITY", -1)
+
+def _arm_cpu_limit():
+    # Allow each request _CPU_PER_REQUEST more CPU seconds; SIGXCPU kills the worker past that.
+    if _resource is None or not hasattr(_resource, "RLIMIT_CPU"):
+        return
+    ru = _resource.getrusage(_resource.RUSAGE_SELF)
+    used = int(ru.ru_utime + ru.ru_stime) + 1
+    _setlimit("RLIMIT_CPU", used + _CPU_PER_REQUEST, _sys_hard)
+
 for raw in sys.stdin:
     raw = raw.strip()
     if not raw:
@@ -144,6 +186,7 @@ for raw in sys.stdin:
     try:
         req = json.loads(raw)
         code = req["code"]
+        _arm_cpu_limit()
         _validate_ast(code)
         ns = {
             "__builtins__": SAFE_BUILTINS,
@@ -198,6 +241,10 @@ for raw in sys.stdin:
 """
 
 
+# LLM-written verification code is short; anything far longer is suspicious or broken.
+MAX_SYMPY_CODE_CHARS = 20_000
+
+
 class _PersistentSymPyWorker:
     """Keeps one isolated Python process with SymPy pre-imported (~50x faster than cold spawn)."""
 
@@ -226,6 +273,8 @@ class _PersistentSymPyWorker:
             self._proc = None
 
     def run(self, sympy_code: str, timeout_seconds: float = 5.0) -> tuple[bool, str]:
+        if len(sympy_code) > MAX_SYMPY_CODE_CHARS:
+            return False, f"SymPy code too long ({len(sympy_code)} > {MAX_SYMPY_CODE_CHARS} chars)"
         with self._lock:
             proc = self._ensure_started()
             assert proc.stdin is not None and proc.stdout is not None
@@ -258,7 +307,7 @@ class _PersistentSymPyWorker:
 
             if not line:
                 self._kill()
-                return False, "SymPy worker exited unexpectedly"
+                return False, "SymPy worker exited unexpectedly (likely hit its CPU/memory limit)"
 
             try:
                 payload = json.loads(line)

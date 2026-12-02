@@ -21,7 +21,7 @@ from src.schema import DatasetTier, ExamQuestion, load_syllabus
 @dataclass(frozen=True)
 class FoldMetrics:
     test_year_be: int
-    mode: ModelMode
+    mode: str
     recall_at_10: float
     recall_at_15: float
     brier_score: float
@@ -40,9 +40,18 @@ def evaluate_prediction(
 
     `expected_hits` MUST come strictly from training folds (or a fixed prior), never from the test set.
     """
+    actual_skills = {sk for q in actual_questions for sk in q.sub_skills}
+    return evaluate_skill_sets(predicted_probs, actual_skills, expected_hits=expected_hits)
+
+
+def evaluate_skill_sets(
+    predicted_probs: dict[str, float],
+    actual_skills: set[str],
+    expected_hits: float = 25.0,
+) -> tuple[float, float, float, float, int]:
+    """Same metrics as `evaluate_prediction`, from a plain set of sub-skill ids that appeared."""
     syllabus = load_syllabus()
     all_skills = sorted(syllabus.valid_sub_skill_ids())
-    actual_skills = {sk for q in actual_questions for sk in q.sub_skills}
     if not actual_skills:
         raise ValueError("actual_questions must contain at least one sub-skill")
 
@@ -73,6 +82,44 @@ def evaluate_prediction(
     )
 
 
+# Simple baselines with no tuned parameters. The weighted model has to beat these to be worth it.
+BASELINE_MODES: tuple[str, ...] = ("naive_uniform", "last_year_repeat", "raw_frequency_tier1")
+
+
+def baseline_distribution(
+    questions: list[ExamQuestion],
+    target_year_be: int,
+    kind: str,
+) -> dict[str, float]:
+    """Sub-skill distribution from a parameter-free baseline, using only years before `target_year_be`.
+
+    - ``last_year_repeat``: skills from the most recent past A-Level paper share the mass equally
+      (other skills get a small floor so log-loss stays finite).
+    - ``raw_frequency_tier1``: unweighted count over all past A-Level papers, +1 smoothing.
+    """
+    skills = sorted(load_syllabus().valid_sub_skill_ids())
+    past = [
+        q
+        for q in questions
+        if q.tier == DatasetTier.TIER_1_TARGET
+        and q.exam_year_be is not None
+        and q.exam_year_be < target_year_be
+    ]
+    if kind == "naive_uniform" or not past:
+        return {sk: 1.0 / len(skills) for sk in skills}
+    if kind == "last_year_repeat":
+        last = max(q.exam_year_be for q in past)
+        hit = {sk for q in past if q.exam_year_be == last for sk in q.sub_skills}
+        raw = {sk: (1.0 if sk in hit else 0.02) for sk in skills}
+    elif kind == "raw_frequency_tier1":
+        cnt = Counter(sk for q in past for sk in q.sub_skills)
+        raw = {sk: cnt.get(sk, 0) + 1.0 for sk in skills}
+    else:
+        raise ValueError(f"Unknown baseline: {kind}")
+    total = sum(raw.values())
+    return {sk: v / total for sk, v in raw.items()}
+
+
 def run_walk_forward_ablation(
     questions: list[ExamQuestion],
     test_years_be: list[int] | None = None,
@@ -90,8 +137,10 @@ def run_walk_forward_ablation(
         # Default: evaluate on the last 2 Tier 1 years (e.g. 2568, 2569)
         test_years_be = tier1_years[-2:] if len(tier1_years) >= 3 else tier1_years[-1:]
 
-    modes: list[ModelMode] = [
+    modes: list[str] = [
         "naive_uniform",
+        "last_year_repeat",
+        "raw_frequency_tier1",
         "model_a_tier1",
         "model_b_tier1_tier2",
         "model_c_full_3tier",
@@ -131,12 +180,15 @@ def run_walk_forward_ablation(
             train_expected_hits = 25.0
 
         for mode in modes:
-            probs = predict_subskill_distribution(
-                questions=questions,
-                target_year_be=yr,
-                mode=mode,
-                params=params,
-            )
+            if mode in BASELINE_MODES:
+                probs = baseline_distribution(questions, target_year_be=yr, kind=mode)
+            else:
+                probs = predict_subskill_distribution(
+                    questions=questions,
+                    target_year_be=yr,
+                    mode=mode,  # type: ignore[arg-type]
+                    params=params,
+                )
             r10, r15, brier, ll, n_act = evaluate_prediction(
                 probs, actual_qs, expected_hits=train_expected_hits
             )
@@ -177,11 +229,13 @@ def run_walk_forward_ablation(
             "mean_chapter_mae": round(sum(f.chapter_mae for f in m_folds) / len(m_folds), 4),
         }
 
-    # Winner selection: lowest Brier Score (tie-break by highest Recall@15)
+    # Winner selection among the forecasting modes the app can actually use
+    # (the extra baselines are only for comparison): lowest Brier Score, tie-break by Recall@15.
+    usable = [m for m in summary if m not in ("last_year_repeat", "raw_frequency_tier1")]
     winner = min(
-        summary.keys(),
+        usable,
         key=lambda m: (summary[m]["mean_brier_score"], -summary[m]["mean_recall_at_15"]),
-    ) if summary else "model_b_tier1_tier2"
+    ) if usable else "model_b_tier1_tier2"
 
     beats_baseline = (
         winner != "naive_uniform"
@@ -189,10 +243,36 @@ def run_walk_forward_ablation(
         and summary[winner]["mean_brier_score"] < summary["naive_uniform"]["mean_brier_score"]
     )
 
+    # Per-fold comparison of every weighted model against every baseline (lower Brier = better).
+    vs_baselines: dict[str, dict[str, dict]] = {}
+    for mode in modes:
+        if mode in BASELINE_MODES:
+            continue
+        vs_baselines[mode] = {}
+        for base in BASELINE_MODES:
+            deltas = []
+            for yr in test_years_be:
+                fm = next((f for f in folds if f.mode == mode and f.test_year_be == yr), None)
+                fb = next((f for f in folds if f.mode == base and f.test_year_be == yr), None)
+                if fm and fb:
+                    deltas.append(round(fb.brier_score - fm.brier_score, 5))
+            if deltas:
+                vs_baselines[mode][base] = {
+                    "brier_improvement_per_fold": deltas,
+                    "mean_brier_improvement": round(sum(deltas) / len(deltas), 5),
+                    "folds_won": sum(1 for d in deltas if d > 0),
+                    "folds": len(deltas),
+                }
+    beats_all = bool(vs_baselines.get(winner)) and all(
+        v["mean_brier_improvement"] > 0 for v in vs_baselines.get(winner, {}).values()
+    )
+
     return {
         "test_years_be": test_years_be,
         "winner_mode": winner,
         "beats_naive_baseline": beats_baseline,
+        "beats_all_baselines": beats_all,
+        "vs_baselines": vs_baselines,
         "summary": summary,
         "folds": [asdict(f) for f in folds],
     }
@@ -208,3 +288,47 @@ def load_jsonl_dataset(paths: list[Path]) -> list[ExamQuestion]:
             if line:
                 questions.append(ExamQuestion.model_validate_json(line))
     return questions
+
+
+# ---- Metadata-only dataset (committed to the repo so a fresh clone can run the backtest) ----
+METADATA_FIELDS = (
+    "question_id",
+    "tier",
+    "source_name",
+    "exam_year_be",
+    "question_number",
+    "question_format",
+    "question_style",
+    "difficulty",
+    "primary_chapter",
+    "secondary_chapters",
+    "sub_skills",
+)
+_PLACEHOLDER_STEM = "[metadata only: question text is not stored in the repository]"
+
+
+def question_to_metadata(q: ExamQuestion) -> dict:
+    data = q.model_dump(mode="json")
+    return {k: data[k] for k in METADATA_FIELDS}
+
+
+def load_metadata_dataset(path: Path) -> list[ExamQuestion]:
+    """Load metadata rows (no question text) as ExamQuestion objects with placeholder text fields."""
+    out: list[ExamQuestion] = []
+    if not path.exists():
+        return out
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        row = json.loads(line)
+        is_mcq = row.get("question_format") == "mcq_5"
+        out.append(
+            ExamQuestion(
+                **row,
+                stem_latex=_PLACEHOLDER_STEM,
+                choices_latex=["1", "2", "3", "4", "5"] if is_mcq else [],
+                answer="1",
+            )
+        )
+    return out

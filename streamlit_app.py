@@ -386,13 +386,15 @@ def _inject_original_css(level: int) -> None:
   /* Exact Floating Stacked Oval Mode Pills — pixel-matched to web/index.html */
   .st-key-pill_question,
   .st-key-pill_mini,
-  .st-key-pill_mock {{
+  .st-key-pill_mock,
+  .st-key-pill_dash {{
     max-width: 440px !important;
     margin: 0 auto 14px !important;
   }}
   .st-key-pill_question button,
   .st-key-pill_mini button,
-  .st-key-pill_mock button {{
+  .st-key-pill_mock button,
+  .st-key-pill_dash button {{
     width: 100% !important;
     min-height: 82px !important;
     border-radius: 999px !important;
@@ -409,13 +411,15 @@ def _inject_original_css(level: int) -> None:
   }}
   .st-key-pill_question button > div,
   .st-key-pill_mini button > div,
-  .st-key-pill_mock button > div {{
+  .st-key-pill_mock button > div,
+  .st-key-pill_dash button > div {{
     flex: 1 !important;
     text-align: left !important;
   }}
   .st-key-pill_question button p,
   .st-key-pill_mini button p,
-  .st-key-pill_mock button p {{
+  .st-key-pill_mock button p,
+  .st-key-pill_dash button p {{
     margin: 0 !important;
     white-space: pre-line !important;
     line-height: 1.48 !important;
@@ -425,7 +429,8 @@ def _inject_original_css(level: int) -> None:
   }}
   .st-key-pill_question button p::first-line,
   .st-key-pill_mini button p::first-line,
-  .st-key-pill_mock button p::first-line {{
+  .st-key-pill_mock button p::first-line,
+  .st-key-pill_dash button p::first-line {{
     font-size: 15px !important;
     font-weight: 600 !important;
     letter-spacing: 0.06em !important;
@@ -433,7 +438,8 @@ def _inject_original_css(level: int) -> None:
   }}
   .st-key-pill_question button::after,
   .st-key-pill_mini button::after,
-  .st-key-pill_mock button::after {{
+  .st-key-pill_mock button::after,
+  .st-key-pill_dash button::after {{
     font-family: 'JetBrains Mono', monospace;
     font-size: 11.5px;
     color: #d9eab8;
@@ -447,12 +453,14 @@ def _inject_original_css(level: int) -> None:
   .st-key-pill_question button::after {{ content: "1 ข้อ • Interactive"; }}
   .st-key-pill_mini button::after {{ content: "15 ข้อ"; }}
   .st-key-pill_mock button::after {{ content: "30 ข้อ • A-Level 70"; }}
+  .st-key-pill_dash button::after {{ content: "ผลที่บันทึกไว้"; }}
   .st-key-pill_mock button {{
     border-color: rgba(132, 169, 77, 0.40) !important;
   }}
   .st-key-pill_question button:hover,
   .st-key-pill_mini button:hover,
-  .st-key-pill_mock button:hover {{
+  .st-key-pill_mock button:hover,
+  .st-key-pill_dash button:hover {{
     transform: translateY(-2px) !important;
     background: rgba(34, 37, 48, 0.96) !important;
     border-color: rgba(132, 169, 77, 0.52) !important;
@@ -771,6 +779,7 @@ def _render_app() -> None:
                 on_progress=on_progress,
                 use_pool=False,
                 difficulty_level=chosen_level,
+                run_meta={"mode": mode, "source": "streamlit"},
             )
 
             now = datetime.now()
@@ -860,6 +869,24 @@ def _render_app() -> None:
             st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
             st.session_state.view = "difficulty"
             st.rerun()
+
+        if st.button(
+            "DASHBOARD\nดูผลที่บันทึกไว้: การสร้างโจทย์ คุณภาพ คำทำนายเทียบข้อสอบจริง และการทดลอง",
+            key="pill_dash",
+            use_container_width=True,
+        ):
+            st.session_state.view = "dashboard"
+            st.rerun()
+        return
+
+    # ================= VIEW: RESULTS DASHBOARD =================
+    if st.session_state.view == "dashboard":
+        from dashboard_page import render_dashboard
+
+        if st.button("← หน้าหลัก", key="dash_back"):
+            st.session_state.view = "home"
+            st.rerun()
+        render_dashboard()
         return
 
     # ================= VIEW 2: STEP 2 DIFFICULTY SLIDER (Olive / Purple / Crimson) =================

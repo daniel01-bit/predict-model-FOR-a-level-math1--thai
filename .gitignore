@@ -24,3 +24,6 @@ review_bundle.txt
 *.log
 .DS_Store
 Thumbs.db
+
+# Blind rating sheets can contain real exam text: keep them out of git (ratings + keys are fine)
+eval/sheets/
