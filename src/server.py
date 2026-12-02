@@ -248,6 +248,7 @@ def _run_generation_job(job: JobState) -> None:
             use_pool=False,
             cancel_event=job.cancel_event,
             difficulty_level=job.difficulty_level,
+            run_meta={"mode": job.mode, "source": "local_server"},
         )
         if job.cancel_event.is_set():
             raise JobCancelledError("Job cancelled by user")

@@ -1,0 +1,586 @@
+{
+  "frozen_at": "2026-12-02T13:50:31+00:00",
+  "source_file": "data/reports/topic_blueprint_2570.json",
+  "source_sha256": "666e25aa9b507d1c3bc1eaa03586f630fefe6d2e33218c1849f2a966f51bd080",
+  "source_commit": "953c2df7aa3c6353e172abcfd38801aa5d119654",
+  "expected_hits": 31.0,
+  "note": "Do not edit. Compare with actual.csv after the exam using `score-forecast`.",
+  "forecast": {
+    "target_year_be": 2570,
+    "mode": "model_c_full_3tier",
+    "training_questions_count": 892,
+    "hyperparams": {
+      "tier3_time_decay": 0.05,
+      "tier3_base_weight": 0.25
+    },
+    "subskill_probs": {
+      "complex_algebra_conjugate_modulus": 0.044845,
+      "parabola_ellipse_hyperbola": 0.038836,
+      "trig_identities_equations": 0.038724,
+      "log_equations_inequalities": 0.038081,
+      "arithmetic_geometric_sequences": 0.036222,
+      "dot_product_angle_projection": 0.034974,
+      "differentiation_tangent_rate": 0.033088,
+      "polynomial_remainder_factor": 0.032678,
+      "classical_probability_sample_space": 0.032566,
+      "central_tendency_mean_median_mode": 0.029602,
+      "determinant_inverse_adjoint": 0.028873,
+      "domain_range_graph": 0.027307,
+      "limit_continuity": 0.026696,
+      "cross_product_area_volume": 0.025874,
+      "normal_distribution_z_score": 0.025133,
+      "integration_area_under_curve": 0.024981,
+      "fundamental_counting_principle": 0.024299,
+      "cardinality_word_problem": 0.024124,
+      "expo_equations_inequalities": 0.022097,
+      "truth_table_equivalence": 0.021898,
+      "infinite_series_limit_convergence": 0.021275,
+      "polar_form_demoivre_roots": 0.020365,
+      "binomial_distribution": 0.020259,
+      "absolute_value_equations_inequalities": 0.019947,
+      "law_of_sines_cosines_applied": 0.01914,
+      "tautology_validity": 0.018425,
+      "composite_inverse_function": 0.017072,
+      "position_percentile_quartile_boxplot": 0.016931,
+      "linear_systems_cramer_row_ops": 0.016646,
+      "set_operations_venn": 0.016204,
+      "sigma_telescoping_series": 0.016161,
+      "permutations_linear_circular": 0.015876,
+      "combinations_binomial_theorem": 0.01491,
+      "quantifiers_negation": 0.014388,
+      "line_distance_slope": 0.014092,
+      "extrema_optimization_word_problem": 0.01315,
+      "circle_equations": 0.011398,
+      "financial_math_compound_annuity": 0.010009,
+      "dispersion_sd_variance_iqr": 0.009557,
+      "rational_inequalities": 0.009355,
+      "complementary_addition_rules": 0.00932,
+      "inverse_trig_functions": 0.009271,
+      "matrix_operations_transpose": 0.008321,
+      "power_set_subset": 0.008083,
+      "piecewise_applied_function": 0.007913,
+      "vector_addition_scalar_3d": 0.007256,
+      "expo_log_growth_decay_model": 0.00579,
+      "complex_polynomial_roots": 0.005618,
+      "data_transformation_linear_scaling": 0.005359,
+      "conditional_probability_independence": 0.003727,
+      "discrete_random_variable_expected_value": 0.003285
+    },
+    "cross_topic_pairs": {
+      "logic": [
+        [
+          "real_numbers",
+          10
+        ],
+        [
+          "matrices",
+          2
+        ],
+        [
+          "sets",
+          1
+        ]
+      ],
+      "functions": [
+        [
+          "real_numbers",
+          8
+        ],
+        [
+          "analytic_geometry",
+          4
+        ],
+        [
+          "calculus",
+          2
+        ]
+      ],
+      "sequences_series": [
+        [
+          "expo_log",
+          11
+        ],
+        [
+          "trigonometry",
+          6
+        ],
+        [
+          "calculus",
+          5
+        ]
+      ],
+      "probability": [
+        [
+          "counting",
+          27
+        ],
+        [
+          "matrices",
+          2
+        ],
+        [
+          "statistics",
+          1
+        ]
+      ],
+      "calculus": [
+        [
+          "functions",
+          21
+        ],
+        [
+          "analytic_geometry",
+          16
+        ],
+        [
+          "sequences_series",
+          5
+        ]
+      ],
+      "prob_distributions": [
+        [
+          "counting",
+          6
+        ],
+        [
+          "statistics",
+          2
+        ],
+        [
+          "probability",
+          2
+        ]
+      ],
+      "vectors_3d": [
+        [
+          "trigonometry",
+          5
+        ],
+        [
+          "analytic_geometry",
+          1
+        ]
+      ],
+      "complex_numbers": [
+        [
+          "analytic_geometry",
+          8
+        ],
+        [
+          "real_numbers",
+          3
+        ]
+      ],
+      "expo_log": [
+        [
+          "sets",
+          3
+        ],
+        [
+          "real_numbers",
+          3
+        ],
+        [
+          "functions",
+          2
+        ]
+      ],
+      "matrices": [
+        [
+          "probability",
+          14
+        ],
+        [
+          "counting",
+          4
+        ],
+        [
+          "sequences_series",
+          2
+        ]
+      ],
+      "real_numbers": [
+        [
+          "complex_numbers",
+          2
+        ],
+        [
+          "expo_log",
+          2
+        ],
+        [
+          "sequences_series",
+          1
+        ]
+      ],
+      "sets": [
+        [
+          "real_numbers",
+          3
+        ],
+        [
+          "probability",
+          2
+        ],
+        [
+          "counting",
+          2
+        ]
+      ],
+      "trigonometry": [
+        [
+          "sequences_series",
+          1
+        ],
+        [
+          "counting",
+          1
+        ],
+        [
+          "functions",
+          1
+        ]
+      ],
+      "analytic_geometry": [
+        [
+          "calculus",
+          2
+        ],
+        [
+          "counting",
+          1
+        ],
+        [
+          "complex_numbers",
+          1
+        ]
+      ],
+      "statistics": [
+        [
+          "sequences_series",
+          1
+        ],
+        [
+          "prob_distributions",
+          1
+        ],
+        [
+          "probability",
+          1
+        ]
+      ],
+      "counting": [
+        [
+          "logic",
+          2
+        ],
+        [
+          "probability",
+          1
+        ]
+      ]
+    },
+    "slots": [
+      {
+        "slot_number": 1,
+        "strand_id": "number_algebra",
+        "chapter_id": "expo_log",
+        "sub_skill_id": "log_equations_inequalities",
+        "secondary_chapter": "sets",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.03808,
+        "rationale": "Predicted p=0.0381 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 2,
+        "strand_id": "number_algebra",
+        "chapter_id": "sequences_series",
+        "sub_skill_id": "arithmetic_geometric_sequences",
+        "secondary_chapter": "expo_log",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.03622,
+        "rationale": "Predicted p=0.0362 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 3,
+        "strand_id": "number_algebra",
+        "chapter_id": "real_numbers",
+        "sub_skill_id": "polynomial_remainder_factor",
+        "secondary_chapter": "complex_numbers",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.03268,
+        "rationale": "Predicted p=0.0327 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 4,
+        "strand_id": "number_algebra",
+        "chapter_id": "matrices",
+        "sub_skill_id": "determinant_inverse_adjoint",
+        "secondary_chapter": "probability",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.02887,
+        "rationale": "Predicted p=0.0289 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 5,
+        "strand_id": "number_algebra",
+        "chapter_id": "functions",
+        "sub_skill_id": "domain_range_graph",
+        "secondary_chapter": "real_numbers",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.02731,
+        "rationale": "Predicted p=0.0273 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 6,
+        "strand_id": "number_algebra",
+        "chapter_id": "sets",
+        "sub_skill_id": "cardinality_word_problem",
+        "secondary_chapter": "real_numbers",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.02412,
+        "rationale": "Predicted p=0.0241 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 7,
+        "strand_id": "number_algebra",
+        "chapter_id": "logic",
+        "sub_skill_id": "truth_table_equivalence",
+        "secondary_chapter": "real_numbers",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.0219,
+        "rationale": "Predicted p=0.0219 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 8,
+        "strand_id": "number_algebra",
+        "chapter_id": "expo_log",
+        "sub_skill_id": "expo_equations_inequalities",
+        "secondary_chapter": "sets",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.0221,
+        "rationale": "Predicted p=0.0221 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 9,
+        "strand_id": "number_algebra",
+        "chapter_id": "sequences_series",
+        "sub_skill_id": "infinite_series_limit_convergence",
+        "secondary_chapter": "expo_log",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.02127,
+        "rationale": "Predicted p=0.0213 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 10,
+        "strand_id": "number_algebra",
+        "chapter_id": "complex_numbers",
+        "sub_skill_id": "polar_form_demoivre_roots",
+        "secondary_chapter": "analytic_geometry",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.02036,
+        "rationale": "Predicted p=0.0204 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 11,
+        "strand_id": "number_algebra",
+        "chapter_id": "real_numbers",
+        "sub_skill_id": "absolute_value_equations_inequalities",
+        "secondary_chapter": "complex_numbers",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.01995,
+        "rationale": "Predicted p=0.0199 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 12,
+        "strand_id": "number_algebra",
+        "chapter_id": "trigonometry",
+        "sub_skill_id": "law_of_sines_cosines_applied",
+        "secondary_chapter": "sequences_series",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.01914,
+        "rationale": "Predicted p=0.0191 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 13,
+        "strand_id": "number_algebra",
+        "chapter_id": "logic",
+        "sub_skill_id": "tautology_validity",
+        "secondary_chapter": "real_numbers",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.01843,
+        "rationale": "Predicted p=0.0184 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 14,
+        "strand_id": "number_algebra",
+        "chapter_id": "functions",
+        "sub_skill_id": "composite_inverse_function",
+        "secondary_chapter": "real_numbers",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.01707,
+        "rationale": "Predicted p=0.0171 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 15,
+        "strand_id": "number_algebra",
+        "chapter_id": "matrices",
+        "sub_skill_id": "linear_systems_cramer_row_ops",
+        "secondary_chapter": "probability",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.01665,
+        "rationale": "Predicted p=0.0166 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 16,
+        "strand_id": "measurement_geometry",
+        "chapter_id": "vectors_3d",
+        "sub_skill_id": "cross_product_area_volume",
+        "secondary_chapter": "trigonometry",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.02587,
+        "rationale": "Predicted p=0.0259 within MyTCAS strand 'measurement_geometry'"
+      },
+      {
+        "slot_number": 17,
+        "strand_id": "measurement_geometry",
+        "chapter_id": "analytic_geometry",
+        "sub_skill_id": "line_distance_slope",
+        "secondary_chapter": "calculus",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.01409,
+        "rationale": "Predicted p=0.0141 within MyTCAS strand 'measurement_geometry'"
+      },
+      {
+        "slot_number": 18,
+        "strand_id": "statistics_probability",
+        "chapter_id": "probability",
+        "sub_skill_id": "classical_probability_sample_space",
+        "secondary_chapter": "counting",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.03257,
+        "rationale": "Predicted p=0.0326 within MyTCAS strand 'statistics_probability'"
+      },
+      {
+        "slot_number": 19,
+        "strand_id": "statistics_probability",
+        "chapter_id": "statistics",
+        "sub_skill_id": "central_tendency_mean_median_mode",
+        "secondary_chapter": "sequences_series",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.0296,
+        "rationale": "Predicted p=0.0296 within MyTCAS strand 'statistics_probability'"
+      },
+      {
+        "slot_number": 20,
+        "strand_id": "statistics_probability",
+        "chapter_id": "prob_distributions",
+        "sub_skill_id": "normal_distribution_z_score",
+        "secondary_chapter": "counting",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.02513,
+        "rationale": "Predicted p=0.0251 within MyTCAS strand 'statistics_probability'"
+      },
+      {
+        "slot_number": 21,
+        "strand_id": "statistics_probability",
+        "chapter_id": "counting",
+        "sub_skill_id": "fundamental_counting_principle",
+        "secondary_chapter": "logic",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.0243,
+        "rationale": "Predicted p=0.0243 within MyTCAS strand 'statistics_probability'"
+      },
+      {
+        "slot_number": 22,
+        "strand_id": "statistics_probability",
+        "chapter_id": "prob_distributions",
+        "sub_skill_id": "binomial_distribution",
+        "secondary_chapter": "counting",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.02026,
+        "rationale": "Predicted p=0.0203 within MyTCAS strand 'statistics_probability'"
+      },
+      {
+        "slot_number": 23,
+        "strand_id": "statistics_probability",
+        "chapter_id": "statistics",
+        "sub_skill_id": "position_percentile_quartile_boxplot",
+        "secondary_chapter": "sequences_series",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.01693,
+        "rationale": "Predicted p=0.0169 within MyTCAS strand 'statistics_probability'"
+      },
+      {
+        "slot_number": 24,
+        "strand_id": "calculus",
+        "chapter_id": "calculus",
+        "sub_skill_id": "limit_continuity",
+        "secondary_chapter": "functions",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.0267,
+        "rationale": "Predicted p=0.0267 within MyTCAS strand 'calculus'"
+      },
+      {
+        "slot_number": 25,
+        "strand_id": "calculus",
+        "chapter_id": "calculus",
+        "sub_skill_id": "integration_area_under_curve",
+        "secondary_chapter": "functions",
+        "question_format": "mcq_5",
+        "predicted_prob": 0.02498,
+        "rationale": "Predicted p=0.0250 within MyTCAS strand 'calculus'"
+      },
+      {
+        "slot_number": 26,
+        "strand_id": "number_algebra",
+        "chapter_id": "complex_numbers",
+        "sub_skill_id": "complex_algebra_conjugate_modulus",
+        "secondary_chapter": "analytic_geometry",
+        "question_format": "numeric",
+        "predicted_prob": 0.04484,
+        "rationale": "Predicted p=0.0448 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 27,
+        "strand_id": "measurement_geometry",
+        "chapter_id": "analytic_geometry",
+        "sub_skill_id": "parabola_ellipse_hyperbola",
+        "secondary_chapter": "calculus",
+        "question_format": "numeric",
+        "predicted_prob": 0.03884,
+        "rationale": "Predicted p=0.0388 within MyTCAS strand 'measurement_geometry'"
+      },
+      {
+        "slot_number": 28,
+        "strand_id": "number_algebra",
+        "chapter_id": "trigonometry",
+        "sub_skill_id": "trig_identities_equations",
+        "secondary_chapter": "sequences_series",
+        "question_format": "numeric",
+        "predicted_prob": 0.03872,
+        "rationale": "Predicted p=0.0387 within MyTCAS strand 'number_algebra'"
+      },
+      {
+        "slot_number": 29,
+        "strand_id": "measurement_geometry",
+        "chapter_id": "vectors_3d",
+        "sub_skill_id": "dot_product_angle_projection",
+        "secondary_chapter": "trigonometry",
+        "question_format": "numeric",
+        "predicted_prob": 0.03497,
+        "rationale": "Predicted p=0.0350 within MyTCAS strand 'measurement_geometry'"
+      },
+      {
+        "slot_number": 30,
+        "strand_id": "calculus",
+        "chapter_id": "calculus",
+        "sub_skill_id": "differentiation_tangent_rate",
+        "secondary_chapter": "functions",
+        "question_format": "numeric",
+        "predicted_prob": 0.03309,
+        "rationale": "Predicted p=0.0331 within MyTCAS strand 'calculus'"
+      }
+    ]
+  }
+}

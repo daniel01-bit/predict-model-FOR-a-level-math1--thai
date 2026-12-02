@@ -7,7 +7,12 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
-from src.backtest import load_jsonl_dataset, run_walk_forward_ablation
+from src.backtest import (
+    load_jsonl_dataset,
+    load_metadata_dataset,
+    question_to_metadata,
+    run_walk_forward_ablation,
+)
 from src.generator import generate_mock_exam
 from src.frequency_forecaster import (
     ModelMode,
@@ -22,10 +27,20 @@ from src.schema import DatasetTier
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PARSED_DIR = PROJECT_ROOT / "data" / "parsed"
 REPORTS_DIR = PROJECT_ROOT / "data" / "reports"
+METADATA_PATH = PROJECT_ROOT / "data" / "metadata" / "exam_metadata.jsonl"
 
 
 def _default_dataset_paths() -> list[Path]:
     return sorted(PARSED_DIR.glob("*.jsonl"))
+
+
+def _load_questions_for_stats():
+    """Full parsed data when available, otherwise the committed metadata (enough for backtest/forecast)."""
+    questions = load_jsonl_dataset(_default_dataset_paths())
+    if questions:
+        return questions, "data/parsed"
+    meta = load_metadata_dataset(METADATA_PATH)
+    return meta, ("data/metadata" if meta else "none")
 
 
 def render_forecast_markdown(
@@ -72,21 +87,92 @@ def render_forecast_markdown(
 
 
 def cmd_backtest(args: argparse.Namespace) -> int:
-    questions = load_jsonl_dataset(_default_dataset_paths())
+    questions, source = _load_questions_for_stats()
     if not questions:
-        print("No parsed JSONL data found in data/parsed/. Ingest Tier 1 PDFs first.")
+        print("No data in data/parsed/ or data/metadata/. Ingest Tier 1 PDFs first.")
         return 1
+    print(f"Loaded {len(questions)} questions from {source}")
     report = run_walk_forward_ablation(questions)
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     out_path = REPORTS_DIR / "ablation_backtest.json"
     out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report["summary"], ensure_ascii=False, indent=2))
     print(f"Winner: {report['winner_mode']} | Beats Baseline: {report['beats_naive_baseline']}")
+    print(f"Beats all baselines (uniform, last-year, raw frequency): {report['beats_all_baselines']}")
+    return 0
+
+
+def cmd_export_metadata(args: argparse.Namespace) -> int:
+    questions = load_jsonl_dataset(_default_dataset_paths())
+    if not questions:
+        print("No parsed JSONL data found in data/parsed/ (run this on the machine that has it).")
+        return 1
+    METADATA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps(question_to_metadata(q), ensure_ascii=False) for q in questions]
+    METADATA_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"Wrote {len(lines)} metadata rows (no question text) -> {METADATA_PATH}")
+    return 0
+
+
+def cmd_freeze_forecast(args: argparse.Namespace) -> int:
+    from src.forecast_record import freeze_forecast
+
+    out = freeze_forecast(args.target_year, force=args.force)
+    print(f"Frozen forecast -> {out}")
+    return 0
+
+
+def cmd_score_forecast(args: argparse.Namespace) -> int:
+    from src.forecast_record import score_and_save
+
+    questions, source = _load_questions_for_stats()
+    out = score_and_save(args.target_year, train_questions=questions or None)
+    print(f"Scored forecast against actual paper (baselines from {source}) -> {out}")
+    print(out.read_text(encoding="utf-8"))
+    return 0
+
+
+def cmd_eval_sheet(args: argparse.Namespace) -> int:
+    from src.eval_quality import build_rating_sheet
+
+    exam_paths = [Path(p) for p in args.exam]
+    real_paths = [Path(p) for p in args.real] if args.real else _default_dataset_paths()
+    sheet, key = build_rating_sheet(
+        exam_paths, n=args.n, real_paths=real_paths, n_real=args.n_real, tag=args.tag, seed=args.seed
+    )
+    print(f"Rating sheet (give to raters): {sheet}\nAnswer key (keep hidden until rating is done): {key}")
+    return 0
+
+
+def cmd_eval_report(args: argparse.Namespace) -> int:
+    from src.eval_quality import write_quality_report
+
+    out = write_quality_report()
+    data = json.loads(out.read_text(encoding="utf-8"))
+    print(json.dumps(data.get("by_source", {}), ensure_ascii=False, indent=2))
+    print(f"Saved -> {out}")
+    return 0
+
+
+def cmd_log_experiment(args: argparse.Namespace) -> int:
+    from src.results_store import append_experiment
+    from src.run_log import git_commit
+
+    row = {
+        "change": args.change,
+        "commit": args.commit or git_commit()[:10],
+        "metric": args.metric,
+        "before": args.before,
+        "after": args.after,
+        "decision": args.decision,
+        "note": args.note,
+    }
+    print(f"Appended to {append_experiment(row)}")
     return 0
 
 
 def cmd_forecast(args: argparse.Namespace) -> int:
-    questions = load_jsonl_dataset(_default_dataset_paths())
+    questions, _source = _load_questions_for_stats()
     mode: ModelMode = args.mode
     if mode == "auto":
         tier1_years = {
@@ -144,6 +230,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
         output_md=out_md,
         limit=args.limit,
         model_name=args.model,
+        run_meta={"mode": "cli_generate", "source": "cli"},
     )
     print(f"Generated & SymPy-verified {len(items)} questions -> {out_md}")
     return 0
@@ -175,6 +262,40 @@ def main(argv: list[str] | None = None) -> int:
         default="auto",
     )
     p_gen.set_defaults(func=cmd_generate)
+
+    p_meta = sub.add_parser("export-metadata", help="Write data/metadata/exam_metadata.jsonl (no question text)")
+    p_meta.set_defaults(func=cmd_export_metadata)
+
+    p_frz = sub.add_parser("freeze-forecast", help="Freeze the topic blueprint before the real exam")
+    p_frz.add_argument("--target-year", type=int, default=2570)
+    p_frz.add_argument("--force", action="store_true", help="Overwrite an existing frozen forecast (avoid!)")
+    p_frz.set_defaults(func=cmd_freeze_forecast)
+
+    p_sc = sub.add_parser("score-forecast", help="Score the frozen forecast against results/forecast_<year>/actual.csv")
+    p_sc.add_argument("--target-year", type=int, default=2570)
+    p_sc.set_defaults(func=cmd_score_forecast)
+
+    p_es = sub.add_parser("eval-sheet", help="Build a blind rating sheet from generated exam JSON files")
+    p_es.add_argument("--exam", nargs="+", required=True, help="exam.json files from generation runs")
+    p_es.add_argument("--n", type=int, default=30, help="Generated questions to sample")
+    p_es.add_argument("--n-real", type=int, default=0, help="Real exam questions to mix in as a control")
+    p_es.add_argument("--real", nargs="*", help="Parsed real-exam JSONL files (default: data/parsed/*.jsonl)")
+    p_es.add_argument("--tag", type=str, default=None)
+    p_es.add_argument("--seed", type=int, default=2570)
+    p_es.set_defaults(func=cmd_eval_sheet)
+
+    p_er = sub.add_parser("eval-report", help="Summarise eval/ratings/*.csv into results/quality_report.json")
+    p_er.set_defaults(func=cmd_eval_report)
+
+    p_ex = sub.add_parser("log-experiment", help="Append one row to results/experiments.csv")
+    p_ex.add_argument("--change", required=True)
+    p_ex.add_argument("--metric", default="")
+    p_ex.add_argument("--before", default="")
+    p_ex.add_argument("--after", default="")
+    p_ex.add_argument("--decision", default="", help="keep | revert | undecided")
+    p_ex.add_argument("--note", default="")
+    p_ex.add_argument("--commit", default="")
+    p_ex.set_defaults(func=cmd_log_experiment)
 
     args = parser.parse_args(argv)
     return args.func(args)

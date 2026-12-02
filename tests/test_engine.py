@@ -83,11 +83,14 @@ def test_walk_forward_ablation_runs_all_four_models():
     report = run_walk_forward_ablation(qs, test_years_be=[2568, 2569])
     assert set(report["summary"].keys()) == {
         "naive_uniform",
+        "last_year_repeat",
+        "raw_frequency_tier1",
         "model_a_tier1",
         "model_b_tier1_tier2",
         "model_c_full_3tier",
     }
     assert report["beats_naive_baseline"] is True
+    assert report["winner_mode"] not in ("last_year_repeat", "raw_frequency_tier1")
 
 
 def test_sympy_verifier_accepts_correct_and_rejects_wrong_or_duplicate():

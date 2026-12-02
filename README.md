@@ -82,7 +82,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 37 tests
+python -m pytest -q         # 56 tests
 ```
 
 ### Security Note
@@ -94,6 +94,21 @@ Public Streamlit app hardening (2026-12-01):
 - **API keys are per browser session.** Keys typed into the Streamlit app are kept in `st.session_state` and passed to the router through `scoped_api_keys()`; they are never written to the process-wide `RUNTIME_API_KEYS`, so other visitors cannot use them. (`RUNTIME_API_KEYS` remains only for the single-user local FastAPI server.)
 - **Ollama is off by default** in the Streamlit app, and the app never accepts an Ollama URL from the browser, because the server would run SymPy code returned by that URL. To use Ollama on your own machine: `ENABLE_OLLAMA=1 streamlit run streamlit_app.py`, with `OLLAMA_BASE_URL` in `.env` if it is not on `localhost:11434`.
 - Remaining risk: code written by a cloud LLM still runs in the `exec()` sandbox, so a prompt-injected model could try to escape it. The container isolation above is still needed for a fully trusted public deployment.
+- **OS limits on the SymPy worker (2026-12-02, Linux/macOS):** 1 GB address space (`SYMPY_WORKER_MAX_MB`), 10 CPU-seconds per request (`SYMPY_WORKER_CPU_S`), no file writes, 64 open files, and code over 20,000 characters is rejected. These reduce the damage of an escape; they do not replace a container.
+- **The LLM logic audit now fails closed:** if the auditor cannot be reached, the item is not accepted. `AUDIT_FAIL_OPEN=1` restores the old behaviour.
+
+### Recording Results
+
+Everything is written under `results/` and shown in the app's **DASHBOARD** page. Full Thai guide below.
+
+| What | Where | How |
+| :--- | :--- | :--- |
+| Each generation run (model, prompt version, gates passed, repair rounds, LLM calls, time) | `results/runs/*.jsonl` | Automatic. Metadata only: no question text, no API keys |
+| Human ratings of question quality | `eval/ratings/*.csv` → `results/quality_report.json` | `eval-sheet`, rate with `eval/RUBRIC.md`, then `eval-report` |
+| Forecast vs the real exam | `results/forecast_2570/` | Frozen now (`prediction_frozen.json`); after the exam fill `actual.csv` and run `score-forecast` |
+| What changed and whether it helped | `results/experiments.csv` | `python -m src.pipeline log-experiment --change ...` or the dashboard form |
+
+Streamlit Cloud wipes its disk on restart: download the run logs from the dashboard, or run evaluations locally.
 
 ### Human vs. AI Roles
 
@@ -180,6 +195,21 @@ python -m pytest -q
 3. **วัดว่าด่านตรวจแต่ละด่านช่วยได้แค่ไหน:** แก้ audit ให้ fail-closed แล้ววัดว่าแต่ละด่านจับข้อผิดได้กี่ % และทิ้งข้อดีผิดไปกี่ %
 4. **ทำให้ตัวเลขผังบทซื่อตรง:** baseline ที่แข็งขึ้น แยกการจูนออกจากการทดสอบ รายงานส่วนที่ดีกว่าการสุ่มพร้อม CI ตรวจป้ายทักษะที่ LLM ติด และ commit เฉพาะ metadata ให้รัน backtest ได้จาก clone เปล่า
 5. **เทียบความยากกับนักเรียนจริง** แล้วค่อยเก็บกวาด (เหลือ UI เดียว, Docker sandbox)
+
+### การบันทึกผล
+
+ทุกอย่างอยู่ในโฟลเดอร์ `results/` และดูได้ในหน้า **DASHBOARD** ของแอป (ปุ่มที่ 4 ในหน้าแรก)
+
+| บันทึกอะไร | ไฟล์ | ทำอย่างไร |
+| :--- | :--- | :--- |
+| **การสร้างโจทย์แต่ละรอบ** | `results/runs/<วันเวลา>_<run_id>.jsonl` | บันทึกเองอัตโนมัติทุกครั้งที่สร้างข้อสอบ: commit, เวอร์ชัน prompt, provider/model, จำนวนครั้งที่ SymPy ไม่ผ่าน, audit ปฏิเสธ/เรียกไม่ได้, จำนวนเรียก LLM, เวลาต่อข้อ, และรายข้อว่าผ่านทางไหนกี่รอบ **ไม่เก็บตัวโจทย์และ API key** |
+| **คุณภาพโจทย์ (คนตรวจ)** | `eval/ratings/*.csv` → `results/quality_report.json` | `python -m src.pipeline eval-sheet --exam <exam.json> --n 30 --n-real 10` → ให้คนตรวจกรอกตาม [`eval/RUBRIC.md`](eval/RUBRIC.md) → `python -m src.pipeline eval-report` |
+| **คำทำนายเทียบข้อสอบจริง** | `results/forecast_2570/` | ล็อกไว้แล้วใน `prediction_frozen.json` (มี SHA-256 และ commit) หลังสอบกรอก `actual.csv` แล้วรัน `python -m src.pipeline score-forecast --target-year 2570` |
+| **สมุดการทดลอง** | `results/experiments.csv` | ทุกครั้งที่แก้อะไร: `python -m src.pipeline log-experiment --change "..." --metric "..." --before ... --after ... --decision keep` |
+
+- ถ้าเพิ่มตัวนับใหม่ในโค้ดด้วย `run_log.bump("ชื่อ")` หรือเพิ่มคอลัมน์ใหม่ใน `experiments.csv` ตัวเลขนั้นจะขึ้นใน dashboard เองโดยไม่ต้องแก้หน้า dashboard
+- **Backtest:** `python -m src.pipeline backtest` ตอนนี้เทียบกับ baseline 3 แบบ (สุ่มเท่ากัน, ออกเหมือนปีที่แล้ว, นับความถี่ตรงๆ) ถ้าเครื่องไหนมี `data/parsed/` ให้รัน `python -m src.pipeline export-metadata` แล้ว commit `data/metadata/` เพื่อให้รัน backtest จาก clone เปล่าได้ (เก็บแค่ปี/บท/ทักษะ ไม่มีตัวโจทย์)
+- บน Streamlit Cloud ไฟล์จะหายเมื่อแอปรีสตาร์ท ให้กดดาวน์โหลด run log จาก dashboard เก็บไว้ หรือรันวัดผลบนเครื่องตัวเอง
 
 ### ไฟล์ที่เปลี่ยนชื่อ (2026-11-30)
 
