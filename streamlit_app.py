@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import os
 import random
+import re
+import time
+import traceback
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +25,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from src.backtest import load_jsonl_dataset
+from src import run_log
 from src.generator import build_slots_for_mode, generate_mock_exam
 from src.llm_router import (
     PROVIDER_CATALOG,
@@ -159,6 +163,23 @@ def _load_forecast_context(target_year_be: int = 2570):
     traps = build_trap_bank(questions, target_year_be=target_year_be)
     historical_stems = [q.stem_latex for q in questions]
     return probs, cross_pairs, traps, historical_stems
+
+
+_KEY_PATTERNS = (
+    re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
+    re.compile(r"sk-[0-9A-Za-z_\-]{16,}"),
+    re.compile(r"(?i)(key=)[^&\s]+"),
+)
+
+
+def _redact_secrets(text: str) -> str:
+    """Hide API keys before an error message is shown on screen or written to a log."""
+    for val in list(_session_api_keys().values()) + [os.environ.get(v, "") for v in os.environ if v.endswith("_API_KEY")]:
+        if val and len(val) >= 8:
+            text = text.replace(val, "***")
+    for pat in _KEY_PATTERNS:
+        text = pat.sub(lambda m: (m.group(1) if m.groups() else "") + "***", text)
+    return text
 
 
 def _render_stars(n: int) -> str:
@@ -751,6 +772,8 @@ def _render_app() -> None:
         donut_slot = st.empty()
         donut_slot.markdown(_render_pi_donut_html(t_run["accent"], t_run["bright"]), unsafe_allow_html=True)
         prog_bar = st.progress(0.06, text=f"เชื่อมต่อ {selected_provider} ({selected_model}) • {t_run['badge']}...")
+        gen_started = False
+        t_start = time.time()
         try:
             probs, cross_pairs, traps, historical_stems = _load_forecast_context(2570)
             slots = build_slots_for_mode(
@@ -768,6 +791,7 @@ def _render_app() -> None:
                     text=f"ข้อ {done}/{total} • {slot.chapter_id} ({slot.sub_skill_id})",
                 )
 
+            gen_started = True
             items = generate_mock_exam(
                 slots=slots,
                 trap_bank=traps,
@@ -826,7 +850,29 @@ def _render_app() -> None:
         except Exception as exc:
             donut_slot.empty()
             prog_bar.empty()
+            traceback.print_exc()
+            detail = _redact_secrets(f"{type(exc).__name__}: {exc}")[:800]
+            if not gen_started:
+                # generate_mock_exam logs its own failures; record the ones that happen before it.
+                run_log.write_run_log(
+                    run_id=run_log.new_run_id(),
+                    started_at=t_start,
+                    status="failed",
+                    meta={
+                        "stage": "prepare",
+                        "provider": selected_provider,
+                        "model": selected_model,
+                        "mode": mode,
+                        "difficulty_level": chosen_level,
+                        "source": "streamlit",
+                    },
+                    counters={},
+                    items=[],
+                    error=detail,
+                )
             st.error(_format_user_friendly_error(exc, selected_provider, selected_model))
+            with st.expander("รายละเอียดทางเทคนิค (ส่งให้ผู้พัฒนาเมื่อแจ้งปัญหา)"):
+                st.code(detail, language=None)
 
     # ================= VIEW 1: HOME (Exact 3 Stacked Floating Oval Pills) =================
     if st.session_state.view == "home":
