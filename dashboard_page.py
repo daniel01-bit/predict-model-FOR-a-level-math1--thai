@@ -52,6 +52,12 @@ def _tab_overview(runs: pd.DataFrame, items: pd.DataFrame, quality: dict | None,
     c5.metric("เรียก LLM / ข้อ", ov.get("llm_calls_per_item", "—"))
     c6.metric("รอบที่ล้มเหลว", ov.get("runs_failed", 0))
 
+    if not runs.empty and "status" in runs.columns and "error" in runs.columns:
+        failed = runs[runs["status"] == "failed"]
+        if not failed.empty:
+            last = failed.iloc[-1]
+            st.warning(f"error ล่าสุด ({str(last.get('started_at'))[:16]}): {last.get('error', '')}")
+
     st.markdown("**คุณภาพโจทย์ (คนตรวจ)**")
     gen = (quality or {}).get("by_source", {}).get("generated")
     if gen:

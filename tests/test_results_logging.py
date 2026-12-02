@@ -285,3 +285,12 @@ def test_dashboard_renders_with_and_without_data(results_tmp):
     at = AppTest.from_function(app, default_timeout=60).run()
     assert not at.exception
     assert any(m.label == "เฉลยถูก" for m in at.metric)
+
+
+def test_run_log_redacts_api_keys(results_tmp):
+    path = run_log.write_run_log(
+        run_id="k", started_at=1_700_000_000.0, status="failed", meta={}, counters={}, items=[],
+        error="400 Bad Request for url https://x/v1?key=AIzaSyA1234567890abcdefghijklmnop sk-abcdefghijklmnopqrstu",
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "AIzaSy" not in text and "sk-abc" not in text and "***" in text

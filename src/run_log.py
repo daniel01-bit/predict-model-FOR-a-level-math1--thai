@@ -16,6 +16,7 @@ import contextvars
 import hashlib
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -158,7 +159,7 @@ def write_run_log(
             if "llm_calls" in counters:
                 run_rec["llm_calls_per_item"] = round(counters["llm_calls"] / len(items), 2)
         if error:
-            run_rec["error"] = error[:300]
+            run_rec["error"] = redact(error)[:500]
         stamp = datetime.fromtimestamp(started_at, timezone.utc).strftime("%Y-%m-%d_%H%M%S")
         path = target / f"{stamp}_{run_id}.jsonl"
         lines = [json.dumps(run_rec, ensure_ascii=False)]
@@ -168,6 +169,14 @@ def write_run_log(
     except Exception as exc:  # pragma: no cover - defensive
         print(f"[run-log] warning: could not write run log ({exc})", flush=True)
         return None
+
+
+_SECRET_RE = re.compile(r"AIza[0-9A-Za-z_\-]{20,}|sk-[0-9A-Za-z_\-]{16,}|(?i:key=)[^&\s]+")
+
+
+def redact(text: str) -> str:
+    """Mask anything that looks like an API key (logs may be downloaded and shared)."""
+    return _SECRET_RE.sub("***", text or "")
 
 
 def new_run_id() -> str:
