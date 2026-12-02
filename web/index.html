@@ -920,15 +920,16 @@
     border: none;
     cursor: pointer;
     padding: 2px 3px;
-    font-size: 18px;
+    font-size: 20px;
     line-height: 1;
-    color: rgba(255, 255, 255, 0.22);
-    transition: transform 0.12s ease, color 0.12s ease;
+    color: rgba(255, 255, 255, 0.34);
+    transition: transform 0.12s ease, color 0.12s ease, text-shadow 0.12s ease;
   }
   .rating-star-btn:hover,
   .rating-star-btn.hovered,
   .rating-star-btn.active {
-    color: #facc15;
+    color: var(--star-accent, #a3c668);
+    text-shadow: 0 0 10px var(--star-glow, rgba(74, 134, 52, 0.46));
     transform: scale(1.16);
   }
   .rating-meta {
@@ -936,7 +937,7 @@
     color: #9ca3af;
   }
   .rating-meta strong {
-    color: #facc15;
+    color: var(--star-accent, #a3c668);
     font-weight: 600;
   }
 
@@ -1623,11 +1624,11 @@
       <div id="examRatingStrip" class="rating-strip">
         <span class="rating-label">ให้คะแนนชุดนี้ <span style="opacity:0.65;">(ไม่บังคับ)</span></span>
         <div class="rating-stars" data-target="exam">
-          <button type="button" class="rating-star-btn" data-star="1" onclick="submitExamRating(1, 'exam')" aria-label="1 ดาว">★</button>
-          <button type="button" class="rating-star-btn" data-star="2" onclick="submitExamRating(2, 'exam')" aria-label="2 ดาว">★</button>
-          <button type="button" class="rating-star-btn" data-star="3" onclick="submitExamRating(3, 'exam')" aria-label="3 ดาว">★</button>
-          <button type="button" class="rating-star-btn" data-star="4" onclick="submitExamRating(4, 'exam')" aria-label="4 ดาว">★</button>
-          <button type="button" class="rating-star-btn" data-star="5" onclick="submitExamRating(5, 'exam')" aria-label="5 ดาว">★</button>
+          <button type="button" class="rating-star-btn" data-star="1" onclick="submitExamRating(1, 'exam')" aria-label="1 ดาว">☆</button>
+          <button type="button" class="rating-star-btn" data-star="2" onclick="submitExamRating(2, 'exam')" aria-label="2 ดาว">☆</button>
+          <button type="button" class="rating-star-btn" data-star="3" onclick="submitExamRating(3, 'exam')" aria-label="3 ดาว">☆</button>
+          <button type="button" class="rating-star-btn" data-star="4" onclick="submitExamRating(4, 'exam')" aria-label="4 ดาว">☆</button>
+          <button type="button" class="rating-star-btn" data-star="5" onclick="submitExamRating(5, 'exam')" aria-label="5 ดาว">☆</button>
         </div>
         <span id="examRatingMeta" class="rating-meta"></span>
       </div>
@@ -1666,11 +1667,11 @@
       <div id="sqRatingStrip" class="rating-strip">
         <span class="rating-label">ให้คะแนนข้อนี้ <span style="opacity:0.65;">(ไม่บังคับ)</span></span>
         <div class="rating-stars" data-target="sq">
-          <button type="button" class="rating-star-btn" data-star="1" onclick="submitExamRating(1, 'sq')" aria-label="1 ดาว">★</button>
-          <button type="button" class="rating-star-btn" data-star="2" onclick="submitExamRating(2, 'sq')" aria-label="2 ดาว">★</button>
-          <button type="button" class="rating-star-btn" data-star="3" onclick="submitExamRating(3, 'sq')" aria-label="3 ดาว">★</button>
-          <button type="button" class="rating-star-btn" data-star="4" onclick="submitExamRating(4, 'sq')" aria-label="4 ดาว">★</button>
-          <button type="button" class="rating-star-btn" data-star="5" onclick="submitExamRating(5, 'sq')" aria-label="5 ดาว">★</button>
+          <button type="button" class="rating-star-btn" data-star="1" onclick="submitExamRating(1, 'sq')" aria-label="1 ดาว">☆</button>
+          <button type="button" class="rating-star-btn" data-star="2" onclick="submitExamRating(2, 'sq')" aria-label="2 ดาว">☆</button>
+          <button type="button" class="rating-star-btn" data-star="3" onclick="submitExamRating(3, 'sq')" aria-label="3 ดาว">☆</button>
+          <button type="button" class="rating-star-btn" data-star="4" onclick="submitExamRating(4, 'sq')" aria-label="4 ดาว">☆</button>
+          <button type="button" class="rating-star-btn" data-star="5" onclick="submitExamRating(5, 'sq')" aria-label="5 ดาว">☆</button>
         </div>
         <span id="sqRatingMeta" class="rating-meta"></span>
       </div>
@@ -2422,12 +2423,27 @@
 
   let lastResultMeta = null;
 
+  const RATING_LEVEL_COLORS = {
+    1: { color: "#a3c668", glow: "rgba(74, 134, 52, 0.46)" },
+    2: { color: "#c084fc", glow: "rgba(139, 92, 246, 0.46)" },
+    3: { color: "#f87171", glow: "rgba(220, 38, 38, 0.46)" },
+  };
+
   function _paintStars(target, selected) {
     const wrap = document.querySelector(`.rating-stars[data-target="${target}"]`);
     if (!wrap) return;
+    const lv = Number((lastResultMeta && lastResultMeta.difficulty_level) || selectedDifficultyLevel || 1);
+    const palette = RATING_LEVEL_COLORS[lv] || RATING_LEVEL_COLORS[1];
+    const strip = wrap.closest(".rating-strip");
+    if (strip) {
+      strip.style.setProperty("--star-accent", palette.color);
+      strip.style.setProperty("--star-glow", palette.glow);
+    }
     wrap.querySelectorAll(".rating-star-btn").forEach(btn => {
       const s = Number(btn.dataset.star || 0);
-      btn.classList.toggle("active", s <= selected);
+      const isOn = s <= selected;
+      btn.classList.toggle("active", isOn);
+      btn.textContent = isOn ? "★" : "☆";
     });
   }
 

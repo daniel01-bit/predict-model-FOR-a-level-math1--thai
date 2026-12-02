@@ -1249,29 +1249,86 @@ def _render_app() -> None:
 
 
 def _render_optional_rating_bar(res: dict, label: str = "ให้คะแนนชุดนี้") -> None:
-    """Compact optional 1-5 star rating strip that persists every rating to user_ratings.jsonl."""
+    """Compact optional 1-5 borderless outline/filled star rating strip colored by difficulty level."""
     job_key = str(res.get("job_id") or res.get("stamp") or "exam")
+    safe_job = re.sub(r"[^a-zA-Z0-9_]+", "_", job_key)
+    diff_lv = int(res.get("difficulty_level") or st.session_state.get("difficulty_level") or 1)
+    lv_theme = LEVEL_THEMES.get(diff_lv, LEVEL_THEMES[1])
+    star_color = lv_theme["bright"]
+    star_glow = lv_theme["aura"]
+
     rated_map = st.session_state.setdefault("rated_jobs", {})
     chosen = int(rated_map.get(job_key, 0))
     summary = get_rating_summary()
 
     avg_badge = (
-        f" • เฉลี่ย ★ {summary['average']:.1f} ({summary['count']} รีวิว)"
+        f' • เฉลี่ย <span style="color:{star_color};">★</span> {summary["average"]:.1f} ({summary["count"]} รีวิว)'
         if summary.get("count", 0) > 0
         else ""
     )
-    status_txt = f"ขอบคุณ! บันทึก {chosen}/5 ★ แล้ว{avg_badge}" if chosen else f"{label} (ไม่บังคับ){avg_badge}"
-    st.caption(status_txt)
+    status_html = (
+        f'ขอบคุณ! บันทึก {chosen}/5 <span style="color:{star_color};">★</span> แล้ว{avg_badge}'
+        if chosen
+        else f"{html.escape(label)} (ไม่บังคับ){avg_badge}"
+    )
 
-    cols = st.columns([1, 1, 1, 1, 1, 4])
+    st.markdown(
+        f"""
+        <style>
+        div[class*="st-key-rate_star_"] button {{
+          background: transparent !important;
+          border: none !important;
+          box-shadow: none !important;
+          padding: 0 !important;
+          min-height: 0 !important;
+          height: auto !important;
+          width: auto !important;
+          line-height: 1 !important;
+          transition: transform 0.14s ease, color 0.14s ease, text-shadow 0.14s ease !important;
+        }}
+        div[class*="st-key-rate_star_"] button p {{
+          font-size: 28px !important;
+          line-height: 1 !important;
+          margin: 0 !important;
+        }}
+        div[class*="st-key-rate_star_off_"] button,
+        div[class*="st-key-rate_star_off_"] button p {{
+          color: rgba(255, 255, 255, 0.34) !important;
+        }}
+        div[class*="st-key-rate_star_on_"] button,
+        div[class*="st-key-rate_star_on_"] button p {{
+          color: {star_color} !important;
+          text-shadow: 0 0 12px {star_glow} !important;
+        }}
+        div[class*="st-key-rate_star_"] button:hover,
+        div[class*="st-key-rate_star_"] button:hover p {{
+          background: transparent !important;
+          border: none !important;
+          color: {star_color} !important;
+          text-shadow: 0 0 12px {star_glow} !important;
+          transform: scale(1.16) !important;
+        }}
+        div[class*="st-key-rate_star_"] button:focus {{
+          box-shadow: none !important;
+          outline: none !important;
+        }}
+        </style>
+        <div style="font-size:13px; color:#9ca3af; margin:8px 0 4px 0;">{status_html}</div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    cols = st.columns([0.52, 0.52, 0.52, 0.52, 0.52, 7.4], gap="small")
     for star in range(1, 6):
-        filled = "★" if star <= chosen else "☆"
+        is_on = star <= chosen
+        glyph = "★" if is_on else "☆"
+        state_tag = "on" if is_on else "off"
         with cols[star - 1]:
-            if st.button(f"{filled} {star}", key=f"rate_{job_key}_{star}", use_container_width=True):
+            if st.button(glyph, key=f"rate_star_{state_tag}_{star}_{safe_job}"):
                 record_rating(
                     stars=star,
                     mode=str(res.get("mode") or "mock_test"),
-                    difficulty_level=int(res.get("difficulty_level") or 1),
+                    difficulty_level=diff_lv,
                     job_id=job_key,
                     provider=str(st.session_state.get("provider") or ""),
                     model=str(st.session_state.get("model") or ""),
