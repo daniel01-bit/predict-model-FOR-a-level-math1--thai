@@ -294,3 +294,13 @@ def test_run_log_redacts_api_keys(results_tmp):
     )
     text = path.read_text(encoding="utf-8")
     assert "AIzaSy" not in text and "sk-abc" not in text and "***" in text
+
+
+def test_backtest_runs_from_committed_metadata_only():
+    """A fresh clone has no data/parsed/; the committed metadata must reproduce the backtest."""
+    root = Path(__file__).resolve().parent.parent
+    qs = load_metadata_dataset(root / "data" / "metadata" / "exam_metadata.jsonl")
+    assert len(qs) > 100
+    report = run_walk_forward_ablation(qs, test_years_be=[2566, 2567, 2568, 2569])
+    committed = json.loads((root / "data" / "reports" / "ablation_backtest.json").read_text(encoding="utf-8"))
+    assert report["summary"] == committed["summary"]

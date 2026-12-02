@@ -9,7 +9,7 @@
 | :--- | :--- |
 | คุณภาพโจทย์ที่สร้าง | **ยังไม่เคยวัด** ไม่รู้ว่าเฉลยถูกกี่ % โจทย์กำกวมกี่ % |
 | การตรวจด้วย SymPy | ยืนยันได้แค่ว่า "เฉลยตรงกับโค้ดที่ LLM เขียนเอง" ถ้า LLM เข้าใจโจทย์ตัวเองผิด โค้ดก็ผิดตามและยังผ่าน |
-| LLM logic audit | **fail-open:** ถ้าเรียกไม่สำเร็จ ทุกข้อถือว่าผ่าน (`audit_math_logic_batch` ใน `src/generator.py`) และข้อที่ผ่าน SymPy รอบแรกจะข้าม audit |
+| LLM logic audit | ~~**fail-open:** ถ้าเรียกไม่สำเร็จ ทุกข้อถือว่าผ่าน~~ (แก้เป็น fail-closed แล้ว 2026-12-02) (`audit_math_logic_batch` ใน `src/generator.py`) และข้อที่ผ่าน SymPy รอบแรกจะข้าม audit |
 | การทำนายบท | Recall@15 = 0.85 แต่สุ่มเฉยๆ ก็ได้ราว 0.6 (ทักษะ 27–36 จาก 51 ออกทุกปี) พารามิเตอร์จูนบน 4 ปีเดียวกับที่ทดสอบ log-loss แย่กว่า baseline |
 | ส่วน LLM ในโค้ด | LLM ตัวเดียวกัน (provider เดียว) ทำทั้งเขียนโจทย์ เขียนโค้ดตรวจ และ audit ตัวเอง การเรียก LLM กระจายอยู่ใน `generator.py`, `ingest.py`, `server.py`, `streamlit_app.py` |
 
@@ -23,8 +23,8 @@
 | run log การสร้างโจทย์ทุกรอบ (`results/runs/`) + หน้า Dashboard | ✅ เสร็จ |
 | เครื่องมือ Phase 1: ใบประเมินแบบ blind, `eval/RUBRIC.md`, รายงาน Wilson CI + Cohen's κ | ✅ เครื่องมือพร้อม **ยังต้องหาคนตรวจและให้คะแนนจริง** |
 | Phase 3 ข้อ 1: audit fail-closed | ✅ เสร็จ (ตัวนับ `audit_error`, `audit_reject` อยู่ใน run log) |
-| Phase 4 ข้อ 1: baseline "ออกเหมือนปีที่แล้ว" และ "นับความถี่ตรงๆ" | ✅ โค้ดเสร็จ **ต้องรัน backtest ใหม่บนเครื่องที่มี `data/parsed/`** |
-| Phase 4 ข้อ 5: metadata สำหรับรัน backtest จาก clone เปล่า | ✅ คำสั่ง `export-metadata` พร้อม **ต้องรันบนเครื่องที่มีข้อมูลแล้ว commit** |
+| Phase 4 ข้อ 1: baseline "ออกเหมือนปีที่แล้ว" และ "นับความถี่ตรงๆ" | ✅ รันแล้ว: model_c ชนะ "นับความถี่ตรงๆ" 4/4 ปี แต่ห่างแค่ 0.009 Brier (ดูตารางใน README) |
+| Phase 4 ข้อ 5: metadata สำหรับรัน backtest จาก clone เปล่า | ✅ commit `data/metadata/exam_metadata.jsonl` แล้ว (892 ข้อ ไม่มีตัวโจทย์) |
 | จำกัด RAM/CPU/ไฟล์ของ SymPy worker | ✅ เสร็จ (ยังไม่ใช่ Docker) |
 | Phase 2 (แยก writer/solver/auditor), Phase 4 ข้อ 2–4, Phase 5 | ⏳ ยังไม่เริ่ม |
 

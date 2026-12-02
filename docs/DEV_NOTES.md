@@ -20,7 +20,7 @@
 ## 2. Non-Goals
 - ❌ No LLM fine-tuning (Small-N exam banks risk verbatim memorization instead of synthesis).
 - ❌ No naive equal-weight pooling across curriculum regimes (IPST 2560 vs legacy Saman/Ent).
-- ❌ No unverified LLM math answers shipped to users (every item must pass the SymPy and rule checks; note the LLM logic audit currently fails open, see ROADMAP.md).
+- ❌ No unverified LLM math answers shipped to users (every item must pass the SymPy and rule checks; the LLM logic audit fails closed since 2026-12-02).
 
 ---
 

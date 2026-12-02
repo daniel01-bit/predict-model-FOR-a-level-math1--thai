@@ -18,12 +18,12 @@
 | Area | Status |
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
-| Size | ~8,800 lines of Python |
-| Tests | 37 `pytest` tests (all pass) — schema, verifier rules, retriever, PDF/server; no test measures question quality |
-| Question quality | **Not measured yet.** No figure exists for how many generated questions are correct, clear, or on-level. This is Phase 1 of the [roadmap](ROADMAP.md) |
+| Size | ~11,700 lines of Python (including tests) |
+| Tests | 58 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard; no test measures question quality |
+| Question quality | **Not measured yet.** The rating tools are ready (`eval/RUBRIC.md`, `eval-sheet`, `eval-report`), but no human ratings have been collected, so no figure exists for how many generated questions are correct, clear, or on-level |
 | Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
-| Topic-weighting evidence | **Weak.** Only 4 test years (2566–2569), hyperparameters tuned on those same years, and most of the recall comes from the base rate. See the backtest section |
-| Data | The 224 ingested past-exam questions are **not committed** (copyright); only reports, curriculum JSON, and 4 few-shot files are in the repo, so the backtest cannot be re-run from a fresh clone |
+| Topic-weighting evidence | **Weak.** Only 4 test years (2566–2569), hyperparameters tuned on those same years, and only a small Brier gain over a plain unweighted count. See the backtest section |
+| Data | Past-exam question text is **not committed** (copyright). `data/metadata/exam_metadata.jsonl` holds year / chapter / sub-skill labels only for the 892 parsed questions (150 A-Level/Saman + 742 older), which is enough to re-run `python -m src.pipeline backtest --test-years 2566 2567 2568 2569` from a fresh clone |
 
 ### Why
 
@@ -51,26 +51,30 @@ flowchart LR
 - **LLM router (`src/llm_router.py`):** Gemini / OpenAI / Anthropic / OpenRouter / Ollama with retry, cooldown on 429/503, and quota counters.
 - **Output:** FastAPI web UI or Streamlit app; A4 PDF via headless Chromium + KaTeX.
 
-> **What "SymPy-checked" means:** the answer key matches what the LLM's own SymPy code computes, and the checks above pass. The same LLM writes both the question and the code, so if it misreads its own question, the code is wrong in the same way and still passes. It does **not** guarantee the Thai wording is unambiguous or that the difficulty matches the real exam. The optional LLM logic audit currently **fails open**: if the audit call errors, items are treated as passing.
+> **What "SymPy-checked" means:** the answer key matches what the LLM's own SymPy code computes, and the checks above pass. The same LLM writes both the question and the code, so if it misreads its own question, the code is wrong in the same way and still passes. It does **not** guarantee the Thai wording is unambiguous or that the difficulty matches the real exam. The LLM logic audit **fails closed** (since 2026-12-02): if the audit call errors, the item is rejected (`AUDIT_FAIL_OPEN=1` restores the old behaviour). Items whose numbers come from a pre-verified SymPy seed and pass on the first try still skip the audit.
 
 ### Walk-Forward Backtest (small sample)
 
 Train on years before the test year, test on 2566–2569 (4 folds, 51 sub-skills). Mean over folds:
 
-| Model | Recall@10 | Recall@15 | Brier ↓ | Chapter MAE ↓ |
-| :--- | :---: | :---: | :---: | :---: |
-| `naive_uniform` | 0.75 | 0.60 | 0.241 | 1.00 |
-| `model_a_tier1` | 0.80 | 0.83 | 0.240 | 0.63 |
-| `model_b_tier1_tier2` | 0.80 | 0.83 | 0.222 | 0.66 |
-| `model_c_full_3tier` | 0.83 | 0.85 | 0.204 | 0.47 |
+| Model | Recall@10 | Recall@15 | Brier ↓ | Log-loss ↓ | Chapter MAE ↓ |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| *Baseline:* `naive_uniform` (equal probabilities) | 0.75 | 0.60 | 0.241 | **0.676** | 0.56 |
+| *Baseline:* `last_year_repeat` (same skills as last paper) | 0.75 | 0.77 | 0.358 | 2.909 | 0.50 |
+| *Baseline:* `raw_frequency_tier1` (unweighted counts of past A-Level papers) | 0.83 | 0.80 | 0.212 | 1.055 | 0.47 |
+| `model_a_tier1` | 0.80 | 0.83 | 0.240 | 1.489 | 0.53 |
+| `model_b_tier1_tier2` | 0.80 | 0.83 | 0.222 | 1.073 | 0.50 |
+| `model_c_full_3tier` (used by the app) | 0.83 | **0.85** | **0.204** | 1.114 | **0.44** |
+
+`model_c_full_3tier` vs the strongest baseline (`raw_frequency_tier1`): Brier better by 0.009 on average, better in 4 of 4 folds. Reproduce with `python -m src.pipeline backtest --test-years 2566 2567 2568 2569` (writes `data/reports/ablation_backtest.json`, including per-fold `vs_baselines`).
 
 **How to read this honestly:**
 
 - **Base rate:** 27–36 of the 51 sub-skills appear every year, so picking 15 at random already gives Recall@15 of about 0.6. The model adds roughly 4 correct sub-skills out of 15.
-- **The uniform baseline is weak:** with equal probabilities it ranks sub-skills alphabetically. Stronger baselines ("same as last year", plain unweighted counts) have not been tested yet.
+- **Against stronger baselines the gain is small:** "same as last year" is clearly worse, but a plain unweighted count of past A-Level papers comes within 0.009 Brier of the full model. Most of the value comes from counting past papers at all; the time decay and extra tiers add a little on top.
 - **Tuned on the test years:** the hyperparameters in `ModelHyperparams` were chosen using the same 4 test years, so these numbers are optimistic.
 - **Log-loss is worse than uniform** (1.11 vs 0.68): the probabilities are not well calibrated.
-- **Chapter hits are mostly constraints:** the official per-strand limits and the one-slot-per-chapter rule already give the uniform baseline 22/30.
+- **Chapter hits are mostly constraints:** the official per-strand limits and the one-slot-per-chapter rule already give the uniform baseline about 25.5/30 (the model gets 26.5).
 - **4 test exams, no confidence interval.**
 
 Treat the output as a reasonable practice blueprint built from past frequencies, not a prediction. Output files are named `data/reports/topic_blueprint_<year>.*` (previously `forecast_<year>.*`).
@@ -82,7 +86,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 56 tests
+python -m pytest -q         # 58 tests
 ```
 
 ### Security Note
@@ -145,11 +149,11 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 | ด้าน | สถานะ |
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
-| ขนาด | ~8,800 บรรทัด |
-| เทสต์ | 37 tests ผ่านทั้งหมด (schema, กฎตรวจคำตอบ, retriever, PDF/server) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
-| คุณภาพโจทย์ | **ยังไม่เคยวัด** ไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % เป็นงานแรกใน [Roadmap](ROADMAP.md) |
-| หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และ recall ส่วนใหญ่มาจาก base rate |
-| ข้อมูล | ข้อสอบจริง 224 ข้อ **ไม่ได้อัปขึ้น repo** (ลิขสิทธิ์) จึงรัน backtest ใหม่จาก clone เปล่าไม่ได้ |
+| ขนาด | ~11,700 บรรทัด (รวมเทสต์) |
+| เทสต์ | 58 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
+| คุณภาพโจทย์ | **ยังไม่เคยวัด** เครื่องมือให้คะแนนพร้อมแล้ว (`eval/RUBRIC.md`) แต่ยังไม่มีคนตรวจ จึงยังไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % |
+| หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และชนะการ "นับความถี่ตรงๆ" แค่นิดเดียว |
+| ข้อมูล | ตัวโจทย์ข้อสอบจริง **ไม่ได้อัปขึ้น repo** (ลิขสิทธิ์) แต่ `data/metadata/` เก็บปี/บท/ทักษะของ 892 ข้อไว้ จึงรัน backtest ซ้ำจาก clone เปล่าได้ |
 
 ### ระบบทำอะไร
 
@@ -161,17 +165,18 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 4. รันโค้ด SymPy ในโปรเซสแยกเพื่อตรวจว่าเฉลยถูก + ตรวจกฎ (คำตอบว่าง/หลายค่า/จำนวนจินตภาพ/ตัวเลือกซ้ำ/LaTeX พัง) ถ้าไม่ผ่านให้ LLM แก้
 5. ส่งออกเป็นแบบฝึกบนเว็บ หรือ PDF A4
 
-> **"ตรวจด้วย SymPy" หมายถึง** เฉลยตรงกับที่โค้ด SymPy ของ LLM คำนวณได้และผ่านกฎข้างต้น LLM ตัวเดียวกันเขียนทั้งโจทย์และโค้ด ถ้ามันเข้าใจโจทย์ตัวเองผิด โค้ดก็ผิดตามและยังผ่าน **ไม่ได้รับประกัน** ว่าโจทย์ภาษาไทยไม่กำกวม หรือระดับความยากตรงข้อสอบจริง และตอนนี้ logic audit เป็นแบบ **fail-open** (ถ้าเรียก audit ไม่สำเร็จ ถือว่าผ่าน)
+> **"ตรวจด้วย SymPy" หมายถึง** เฉลยตรงกับที่โค้ด SymPy ของ LLM คำนวณได้และผ่านกฎข้างต้น LLM ตัวเดียวกันเขียนทั้งโจทย์และโค้ด ถ้ามันเข้าใจโจทย์ตัวเองผิด โค้ดก็ผิดตามและยังผ่าน **ไม่ได้รับประกัน** ว่าโจทย์ภาษาไทยไม่กำกวม หรือระดับความยากตรงข้อสอบจริง ส่วน logic audit เป็นแบบ **fail-closed** แล้ว (ถ้าเรียก audit ไม่สำเร็จ ข้อนั้นไม่ผ่าน)
 
 ### ผล backtest (ตัวอย่างน้อย)
 
 ผลอยู่ในตารางภาษาอังกฤษด้านบน **สรุปตรงๆ:**
 
 - ทักษะ 27–36 จาก 51 ออกทุกปี สุ่มเลือก 15 ทักษะก็ได้ Recall@15 ราว 0.6 อยู่แล้ว โมเดลเพิ่มมาราว 4 ทักษะจาก 15
-- baseline แบบ uniform อ่อนเกินไป (เรียงตามตัวอักษร) ยังไม่ได้เทียบกับ "เหมือนปีที่แล้ว" หรือ "นับความถี่ตรงๆ"
+- รันซ้ำได้ด้วย `python -m src.pipeline backtest --test-years 2566 2567 2568 2569`
+- เทียบกับ baseline ที่แข็งขึ้นแล้ว: "ออกเหมือนปีที่แล้ว" แย่กว่าชัดเจน แต่ "นับความถี่ตรงๆ" ตามหลังโมเดลแค่ 0.009 Brier (โมเดลชนะครบ 4/4 ปี แต่ห่างน้อย) แปลว่าประโยชน์ส่วนใหญ่มาจากการนับข้อสอบเก่า ส่วนการถ่วงน้ำหนักช่วยเพิ่มได้เล็กน้อย
 - พารามิเตอร์จูนบน 4 ปีเดียวกับที่ทดสอบ ตัวเลขจึงดีเกินจริง
 - log-loss แย่กว่า uniform (1.11 vs 0.68) แปลว่าค่าความน่าจะเป็นเชื่อไม่ได้
-- "บทตรงกัน 26/30" ส่วนใหญ่มาจากกติกาจำนวนข้อต่อสาระ baseline ที่ไม่รู้อะไรก็ได้ 22/30
+- "บทตรงกัน 26.5/30" ส่วนใหญ่มาจากกติกาจำนวนข้อต่อสาระ baseline ที่ไม่รู้อะไรก็ได้ราว 25.5/30
 
 ควรมองเป็น "ผังบทสำหรับฝึกที่ถ่วงน้ำหนักจากความถี่" ไม่ใช่การทำนาย ไฟล์ผลลัพธ์จึงเปลี่ยนชื่อเป็น `data/reports/topic_blueprint_<ปี>.*`
 
