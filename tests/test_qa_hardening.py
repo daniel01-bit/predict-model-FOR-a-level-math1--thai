@@ -98,3 +98,29 @@ def test_multi_archetype_seeds_avoid_duplicates_and_verify_sympy() -> None:
         for s in (s1, s2):
             ok, out = run_sympy_code(s.sympy_code)
             assert ok, f"Seed {s.archetype_id} failed SymPy: {out}"
+
+
+def test_persistent_ratings_store_and_summary(tmp_path) -> None:
+    from src.ratings import get_rating_summary, record_rating
+
+    rpath = tmp_path / "ratings.jsonl"
+    res1 = record_rating(stars=4, mode="mock_test", difficulty_level=1, job_id="job_a", question_count=30, ratings_path=rpath)
+    assert res1["ok"] is True
+    assert res1["summary"]["count"] == 1
+    assert res1["summary"]["average"] == 4.0
+
+    # Updating star for same job_id keeps latest without double-counting
+    res2 = record_rating(stars=5, mode="mock_test", difficulty_level=1, job_id="job_a", question_count=30, ratings_path=rpath)
+    assert res2["summary"]["count"] == 1
+    assert res2["summary"]["total_events"] == 2
+    assert res2["summary"]["average"] == 5.0
+
+    # Second distinct job
+    record_rating(stars=3, mode="question", difficulty_level=2, job_id="job_b", question_count=1, ratings_path=rpath)
+    summ = get_rating_summary(ratings_path=rpath)
+    assert summ["count"] == 2
+    assert summ["average"] == 4.0
+    assert summ["distribution"]["5"] == 1
+    assert summ["distribution"]["3"] == 1
+    assert "mock_test" in summ["by_mode"] and "question" in summ["by_mode"]
+

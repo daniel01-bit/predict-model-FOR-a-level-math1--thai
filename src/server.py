@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.backtest import load_jsonl_dataset
 from src.generator import (
@@ -34,6 +34,7 @@ from src.frequency_forecaster import (
 )
 from src.pdf_renderer import render_exam_bundle
 from src.question_pool import GLOBAL_POOL
+from src.ratings import get_rating_summary, record_rating
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -472,6 +473,37 @@ def api_job_html(job_id: str, doc_type: str) -> HTMLResponse:
     if not path or not path.exists():
         raise HTTPException(status_code=404, detail="Preview not found")
     return HTMLResponse(path.read_text(encoding="utf-8"))
+
+
+class RatingRequest(BaseModel):
+    stars: int = Field(..., ge=1, le=5)
+    job_id: str = Field(default="")
+    mode: str = Field(default="mock_test")
+    difficulty_level: int = Field(default=1, ge=1, le=3)
+    provider: str = Field(default="")
+    model: str = Field(default="")
+    question_count: int = Field(default=0, ge=0)
+    comment: str = Field(default="")
+
+
+@app.get("/api/ratings")
+def api_get_ratings() -> dict:
+    return get_rating_summary()
+
+
+@app.post("/api/ratings")
+def api_post_rating(req: RatingRequest) -> dict:
+    job = JOBS.get(req.job_id) if req.job_id else None
+    return record_rating(
+        stars=req.stars,
+        mode=job.mode if job else req.mode,
+        difficulty_level=job.difficulty_level if job else req.difficulty_level,
+        job_id=req.job_id,
+        provider=job.provider if job else req.provider,
+        model=job.model if job else req.model,
+        question_count=len(job.items) if job else req.question_count,
+        comment=req.comment,
+    )
 
 
 def run_dev_server(host: str = "127.0.0.1", port: int = 8000, reload: bool = True) -> None:

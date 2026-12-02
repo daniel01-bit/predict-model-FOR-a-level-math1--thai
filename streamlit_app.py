@@ -41,6 +41,7 @@ from src.frequency_forecaster import (
     predict_subskill_distribution,
 )
 from src.pdf_renderer import _auto_wrap_bare_latex, render_exam_bundle
+from src.ratings import get_rating_summary, record_rating
 from src.server import _format_user_friendly_error
 
 
@@ -1187,6 +1188,7 @@ def _render_app() -> None:
                 st.info(f"เฉลย: {ans_lbl}")
             st.markdown(f"**วิธีทำ:** {_auto_wrap_bare_latex(q.get('solution_steps_th', '-'))}")
             st.caption(f"จุดหลอกที่ต้องระวัง: {q.get('key_trap', '-')} (SymPy verified: {q.get('sympy_computed_answer')})")
+        _render_optional_rating_bar(res, label="ให้คะแนนข้อนี้")
         return
 
     # MINI-TEST / MOCK-TEST Result Panel
@@ -1238,10 +1240,45 @@ def _render_app() -> None:
         if res.get("solutions_html"):
             components.html(res["solutions_html"], height=680, scrolling=True)
 
+    _render_optional_rating_bar(res, label="ให้คะแนนชุดนี้")
+
     if st.button("สร้างข้อสอบชุดใหม่", use_container_width=True):
         st.session_state.view = "home"
         st.session_state.difficulty_level = 1
         st.rerun()
+
+
+def _render_optional_rating_bar(res: dict, label: str = "ให้คะแนนชุดนี้") -> None:
+    """Compact optional 1-5 star rating strip that persists every rating to user_ratings.jsonl."""
+    job_key = str(res.get("job_id") or res.get("stamp") or "exam")
+    rated_map = st.session_state.setdefault("rated_jobs", {})
+    chosen = int(rated_map.get(job_key, 0))
+    summary = get_rating_summary()
+
+    avg_badge = (
+        f" • เฉลี่ย ★ {summary['average']:.1f} ({summary['count']} รีวิว)"
+        if summary.get("count", 0) > 0
+        else ""
+    )
+    status_txt = f"ขอบคุณ! บันทึก {chosen}/5 ★ แล้ว{avg_badge}" if chosen else f"{label} (ไม่บังคับ){avg_badge}"
+    st.caption(status_txt)
+
+    cols = st.columns([1, 1, 1, 1, 1, 4])
+    for star in range(1, 6):
+        filled = "★" if star <= chosen else "☆"
+        with cols[star - 1]:
+            if st.button(f"{filled} {star}", key=f"rate_{job_key}_{star}", use_container_width=True):
+                record_rating(
+                    stars=star,
+                    mode=str(res.get("mode") or "mock_test"),
+                    difficulty_level=int(res.get("difficulty_level") or 1),
+                    job_id=job_key,
+                    provider=str(st.session_state.get("provider") or ""),
+                    model=str(st.session_state.get("model") or ""),
+                    question_count=len(res.get("items") or []),
+                )
+                rated_map[job_key] = star
+                st.rerun()
 
 
 if __name__ == "__main__":

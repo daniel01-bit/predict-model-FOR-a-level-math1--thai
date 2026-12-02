@@ -895,6 +895,51 @@
 
   .result-panel.active { display: flex; }
 
+  /* Compact optional 1-5 star rating bar */
+  .rating-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 14px;
+    margin-top: 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    font-size: 12px;
+    color: #9ca3af;
+  }
+  .rating-stars {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .rating-star-btn {
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 2px 3px;
+    font-size: 18px;
+    line-height: 1;
+    color: rgba(255, 255, 255, 0.22);
+    transition: transform 0.12s ease, color 0.12s ease;
+  }
+  .rating-star-btn:hover,
+  .rating-star-btn.hovered,
+  .rating-star-btn.active {
+    color: #facc15;
+    transform: scale(1.16);
+  }
+  .rating-meta {
+    font-size: 11.5px;
+    color: #9ca3af;
+  }
+  .rating-meta strong {
+    color: #facc15;
+    font-weight: 600;
+  }
+
   .pdf-pill-row {
     width: 100%;
     display: flex;
@@ -1575,6 +1620,18 @@
 
       <div id="summaryStrip" class="summary-strip"></div>
 
+      <div id="examRatingStrip" class="rating-strip">
+        <span class="rating-label">ให้คะแนนชุดนี้ <span style="opacity:0.65;">(ไม่บังคับ)</span></span>
+        <div class="rating-stars" data-target="exam">
+          <button type="button" class="rating-star-btn" data-star="1" onclick="submitExamRating(1, 'exam')" aria-label="1 ดาว">★</button>
+          <button type="button" class="rating-star-btn" data-star="2" onclick="submitExamRating(2, 'exam')" aria-label="2 ดาว">★</button>
+          <button type="button" class="rating-star-btn" data-star="3" onclick="submitExamRating(3, 'exam')" aria-label="3 ดาว">★</button>
+          <button type="button" class="rating-star-btn" data-star="4" onclick="submitExamRating(4, 'exam')" aria-label="4 ดาว">★</button>
+          <button type="button" class="rating-star-btn" data-star="5" onclick="submitExamRating(5, 'exam')" aria-label="5 ดาว">★</button>
+        </div>
+        <span id="examRatingMeta" class="rating-meta"></span>
+      </div>
+
       <button type="button" class="icon-btn" style="margin-top:6px;" onclick="resetToHome()">
         สร้างข้อสอบชุดใหม่
       </button>
@@ -1604,6 +1661,18 @@
         <div id="sqVerdict" class="sq-verdict"></div>
         <div id="sqSolution"></div>
         <div id="sqTrap" class="sq-trap"></div>
+      </div>
+
+      <div id="sqRatingStrip" class="rating-strip">
+        <span class="rating-label">ให้คะแนนข้อนี้ <span style="opacity:0.65;">(ไม่บังคับ)</span></span>
+        <div class="rating-stars" data-target="sq">
+          <button type="button" class="rating-star-btn" data-star="1" onclick="submitExamRating(1, 'sq')" aria-label="1 ดาว">★</button>
+          <button type="button" class="rating-star-btn" data-star="2" onclick="submitExamRating(2, 'sq')" aria-label="2 ดาว">★</button>
+          <button type="button" class="rating-star-btn" data-star="3" onclick="submitExamRating(3, 'sq')" aria-label="3 ดาว">★</button>
+          <button type="button" class="rating-star-btn" data-star="4" onclick="submitExamRating(4, 'sq')" aria-label="4 ดาว">★</button>
+          <button type="button" class="rating-star-btn" data-star="5" onclick="submitExamRating(5, 'sq')" aria-label="5 ดาว">★</button>
+        </div>
+        <span id="sqRatingMeta" class="rating-meta"></span>
       </div>
     </section>
 
@@ -2351,17 +2420,77 @@
     return parts.join("");
   }
 
+  let lastResultMeta = null;
+
+  function _paintStars(target, selected) {
+    const wrap = document.querySelector(`.rating-stars[data-target="${target}"]`);
+    if (!wrap) return;
+    wrap.querySelectorAll(".rating-star-btn").forEach(btn => {
+      const s = Number(btn.dataset.star || 0);
+      btn.classList.toggle("active", s <= selected);
+    });
+  }
+
+  async function _refreshRatingBadge(target, thankYouStars = 0) {
+    const metaEl = document.getElementById(target === "sq" ? "sqRatingMeta" : "examRatingMeta");
+    if (!metaEl) return;
+    try {
+      const res = await fetch("/api/ratings");
+      const s = await res.json();
+      const avgTxt = s.count > 0 ? `เฉลี่ย <strong>★ ${Number(s.average).toFixed(1)}</strong> (${s.count})` : "";
+      metaEl.innerHTML = thankYouStars > 0
+        ? `บันทึกแล้ว ${thankYouStars}/5 ★${avgTxt ? " • " + avgTxt : ""}`
+        : avgTxt;
+    } catch (_) {
+      if (thankYouStars > 0) metaEl.textContent = `บันทึกแล้ว ${thankYouStars}/5 ★`;
+    }
+  }
+
+  async function submitExamRating(stars, target) {
+    _paintStars(target, stars);
+    const meta = lastResultMeta || {};
+    try {
+      const res = await fetch("/api/ratings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          stars,
+          job_id: meta.job_id || currentJobId || "",
+          mode: meta.mode || "mock_test",
+          difficulty_level: Number(meta.difficulty_level || selectedDifficultyLevel || 1),
+          provider: meta.provider || "",
+          model: meta.model || "",
+          question_count: Number(meta.total || 0),
+        }),
+      });
+      const data = await res.json();
+      const s = data.summary || {};
+      const metaEl = document.getElementById(target === "sq" ? "sqRatingMeta" : "examRatingMeta");
+      if (metaEl) {
+        const avgTxt = s.count > 0 ? ` • เฉลี่ย <strong>★ ${Number(s.average).toFixed(1)}</strong> (${s.count})` : "";
+        metaEl.innerHTML = `ขอบคุณ! บันทึก ${stars}/5 ★${avgTxt}`;
+      }
+    } catch (_) {
+      _refreshRatingBadge(target, stars);
+    }
+  }
+
   function renderResult(data) {
     setGreetingDonutMode(false);
     document.getElementById("progressCard").classList.remove("active");
+    lastResultMeta = data;
 
     const lv = Number(data.difficulty_level || selectedDifficultyLevel || 1);
     const lvLabels = { 1: "LEVEL 1 • A-LEVEL", 2: "LEVEL 2 • +50%", 3: "LEVEL 3 • +125%" };
 
     if (data.mode === "question" && data.single_question) {
+      _paintStars("sq", 0);
+      _refreshRatingBadge("sq", 0);
       renderSingleQuestion(data.single_question, lv);
       return;
     }
+    _paintStars("exam", 0);
+    _refreshRatingBadge("exam", 0);
 
     const rMode = document.getElementById("resultModeChip");
     const rBadge = document.getElementById("resultLevelBadge");
