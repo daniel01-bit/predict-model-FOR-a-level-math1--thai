@@ -1,6 +1,7 @@
 # Predict A-Level Math 1 — Topic Blueprint & SymPy-Checked Mock Exams
 
 [![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://daniel01-bit-predict-model-for-a-level-mat-streamlit-app-sbut40.streamlit.app/)
+[![tests](https://github.com/daniel01-bit/predict-model-FOR-a-level-math1--thai/actions/workflows/ci.yml/badge.svg)](https://github.com/daniel01-bit/predict-model-FOR-a-level-math1--thai/actions/workflows/ci.yml)
 
 <p align="center"><a href="#english">English</a> • <a href="#ภาษาไทย">ภาษาไทย</a></p>
 
@@ -130,6 +131,15 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 4. **Honest topic-weighting numbers:** stronger baselines, tuning separated from testing, lift over base rate with bootstrap CI, a human check of the LLM's sub-skill labels, and metadata-only data so the backtest runs from a fresh clone.
 5. **Difficulty against real students**, then cleanup (one UI, Docker sandbox).
 
+### Changelog
+
+| Date | Change |
+| :--- | :--- |
+| 2026-12-02 | Backtest re-run against 3 baselines; exam metadata committed so the backtest runs from a fresh clone; GitHub Actions CI; README contradictions fixed |
+| 2026-12-02 | Result logging (`results/`), DASHBOARD page, frozen 2570 forecast, blind rating tools, fail-closed audit, SymPy worker OS limits; error details shown in the app |
+| 2026-12-01 | Per-session API keys on the public app, Ollama off by default |
+| 2026-11-30 | Removed overstated claims, renamed files (below), added ROADMAP |
+
 ### Renamed Files (2026-11-30)
 
 | Old | New | Why |
@@ -215,6 +225,15 @@ python -m pytest -q
 - ถ้าเพิ่มตัวนับใหม่ในโค้ดด้วย `run_log.bump("ชื่อ")` หรือเพิ่มคอลัมน์ใหม่ใน `experiments.csv` ตัวเลขนั้นจะขึ้นใน dashboard เองโดยไม่ต้องแก้หน้า dashboard
 - **Backtest:** `python -m src.pipeline backtest` ตอนนี้เทียบกับ baseline 3 แบบ (สุ่มเท่ากัน, ออกเหมือนปีที่แล้ว, นับความถี่ตรงๆ) ถ้าเครื่องไหนมี `data/parsed/` ให้รัน `python -m src.pipeline export-metadata` แล้ว commit `data/metadata/` เพื่อให้รัน backtest จาก clone เปล่าได้ (เก็บแค่ปี/บท/ทักษะ ไม่มีตัวโจทย์)
 - บน Streamlit Cloud ไฟล์จะหายเมื่อแอปรีสตาร์ท ให้กดดาวน์โหลด run log จาก dashboard เก็บไว้ หรือรันวัดผลบนเครื่องตัวเอง
+
+### บันทึกการเปลี่ยนแปลง
+
+| วันที่ | เปลี่ยนอะไร |
+| :--- | :--- |
+| 2026-12-02 | รัน backtest ใหม่เทียบ 3 baseline, commit metadata ให้รัน backtest จาก clone เปล่าได้, เพิ่ม CI บน GitHub, แก้ README ที่ขัดกันเอง |
+| 2026-12-02 | ระบบบันทึกผล (`results/`), หน้า DASHBOARD, ล็อกคำทำนายปี 2570, เครื่องมือให้คะแนนแบบ blind, audit แบบ fail-closed, จำกัดทรัพยากร SymPy worker, แสดงรายละเอียด error ในแอป |
+| 2026-12-01 | API key แยกต่อผู้ใช้บนเว็บ, ปิด Ollama เป็นค่าเริ่มต้น |
+| 2026-11-30 | ตัดคำอ้างที่เกินจริง, เปลี่ยนชื่อไฟล์ (ตารางด้านล่าง), เพิ่ม ROADMAP |
 
 ### ไฟล์ที่เปลี่ยนชื่อ (2026-11-30)
 
