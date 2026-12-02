@@ -124,3 +124,43 @@ def test_persistent_ratings_store_and_summary(tmp_path) -> None:
     assert summ["distribution"]["3"] == 1
     assert "mock_test" in summ["by_mode"] and "question" in summ["by_mode"]
 
+
+def test_sanitizes_textquotedbl_escaped_eq_denom1_and_thai_typo() -> None:
+    from src.pdf_renderer import _auto_wrap_bare_latex, _escape_keep_latex
+    from src.verifier import sanitize_latex_text
+
+    # Regression: \textquotedbl must not corrupt \textquotedblleft into '"left'
+    assert sanitize_latex_text(r"มีค่าความจริงเป็น \textquotedblleft จริง\textquotedblright") == "มีค่าความจริงเป็น “จริง”"
+    assert sanitize_latex_text('มีค่าความจริงเป็น "left จริง"right ทั้งหมด') == "มีค่าความจริงเป็น “จริง” ทั้งหมด"
+    # Regression: B(n \= 40), \frac{493}{1}, and Thai typo 'มุมแลาด'
+    assert sanitize_latex_text(r"ทวินาม $B(n \= 40, p = \frac{1}{4})$") == r"ทวินาม $B(n = 40, p = \frac{1}{4})$"
+    assert sanitize_latex_text(r"$\frac{493}{1}$") == "$493$"
+    assert sanitize_latex_text("กำหนดมุมแลาด $\\theta$") == "กำหนดมุมแหลม $\\theta$"
+    # PDF renderer upgrades choice fractions to \dfrac and simplifies denom-1
+    assert _auto_wrap_bare_latex(r"\frac{7}{9}", is_choice=True) == r"$\dfrac{7}{9}$"
+    assert _escape_keep_latex(r"\frac{493}{1}", is_choice=True) == "493"
+
+
+def test_blocks_missing_comma_item_and_duplicate_sub_labels() -> None:
+    err_comma = check_latex_and_choice_quality(
+        stem_latex="ข้อมูล 5 จำนวนคือ 6, 11, , 18, 20 จงหาค่า $x$",
+        question_format=QuestionFormat.NUMERIC,
+        choices_latex=[],
+    )
+    assert err_comma is not None and "commas" in err_comma.lower()
+
+    err_dup = check_latex_and_choice_quality(
+        stem_latex="พิจารณา:\n(ก) $p$\n(ข) $q$\n(ค) $r$\n(ค) $r$\n(ง) $s$",
+        question_format=QuestionFormat.NUMERIC,
+        choices_latex=[],
+    )
+    assert err_dup is not None and "(ค)" in err_dup
+
+    err_left = check_latex_and_choice_quality(
+        stem_latex='จำนวนข้อความที่เป็น "left จริง"right มีกี่ข้อ',
+        question_format=QuestionFormat.NUMERIC,
+        choices_latex=[],
+    )
+    assert err_left is not None
+
+

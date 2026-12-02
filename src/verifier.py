@@ -499,27 +499,28 @@ def _has_repetition_loop(text: str) -> str | None:
     return None
 
 
-# LaTeX text-mode macros that LLMs/converters leak outside $...$ math mode (where KaTeX ignores them)
+# LaTeX text-mode macros that LLMs/converters leak outside $...$ math mode (where KaTeX ignores them).
+# IMPORTANT: Longer macro names (e.g. \textquotedblleft) MUST precede prefixes (\textquotedbl) so we never leave '"left'.
 _PROSE_LATEX_SYMBOL_MAP: tuple[tuple[str, str], ...] = (
-    (r"\\textquotesingle(?:\{\}|\s+)?", "'"),
-    (r"\\textquotedbl(?:\{\}|\s+)?", '"'),
-    (r"\\textquoteleft(?:\{\}|\s+)?", "‘"),
-    (r"\\textquoteright(?:\{\}|\s+)?", "’"),
-    (r"\\textquotedblleft(?:\{\}|\s+)?", "“"),
-    (r"\\textquotedblright(?:\{\}|\s+)?", "”"),
-    (r"\\textendash(?:\{\}|\s+)?", "–"),
-    (r"\\textemdash(?:\{\}|\s+)?", "—"),
-    (r"\\textellipsis(?:\{\}|\s+)?", "..."),
-    (r"\\textdegree(?:\{\}|\s+)?", "°"),
-    (r"\\textbaht(?:\{\}|\s+)?", "฿"),
-    (r"\\textperthousand(?:\{\}|\s+)?", "‰"),
-    (r"\\textbullet(?:\{\}|\s+)?", "•"),
-    (r"\\textasciitilde(?:\{\}|\s+)?", "~"),
-    (r"\\textasciicircum(?:\{\}|\s+)?", "^"),
-    (r"\\textbar(?:\{\}|\s+)?", "|"),
-    (r"\\textless(?:\{\}|\s+)?", "<"),
-    (r"\\textgreater(?:\{\}|\s+)?", ">"),
-    (r"\\textbackslash(?:\{\}|\s+)?", "/"),
+    (r"\\textquotedblleft(?:\{\}|(?![a-zA-Z])\s*)?", "“"),
+    (r"\\textquotedblright(?:\{\}|(?![a-zA-Z])\s*)?", "”"),
+    (r"\\textquoteleft(?:\{\}|(?![a-zA-Z])\s*)?", "‘"),
+    (r"\\textquoteright(?:\{\}|(?![a-zA-Z])\s*)?", "’"),
+    (r"\\textquotesingle(?:\{\}|(?![a-zA-Z])\s*)?", "'"),
+    (r"\\textquotedbl(?:\{\}|(?![a-zA-Z])\s*)?", '"'),
+    (r"\\textendash(?:\{\}|(?![a-zA-Z])\s*)?", "–"),
+    (r"\\textemdash(?:\{\}|(?![a-zA-Z])\s*)?", "—"),
+    (r"\\textellipsis(?:\{\}|(?![a-zA-Z])\s*)?", "..."),
+    (r"\\textdegree(?:\{\}|(?![a-zA-Z])\s*)?", "°"),
+    (r"\\textbaht(?:\{\}|(?![a-zA-Z])\s*)?", "฿"),
+    (r"\\textperthousand(?:\{\}|(?![a-zA-Z])\s*)?", "‰"),
+    (r"\\textbullet(?:\{\}|(?![a-zA-Z])\s*)?", "•"),
+    (r"\\textasciitilde(?:\{\}|(?![a-zA-Z])\s*)?", "~"),
+    (r"\\textasciicircum(?:\{\}|(?![a-zA-Z])\s*)?", "^"),
+    (r"\\textbar(?:\{\}|(?![a-zA-Z])\s*)?", "|"),
+    (r"\\textless(?:\{\}|(?![a-zA-Z])\s*)?", "<"),
+    (r"\\textgreater(?:\{\}|(?![a-zA-Z])\s*)?", ">"),
+    (r"\\textbackslash(?:\{\}|(?![a-zA-Z])\s*)?", "/"),
 )
 
 
@@ -531,7 +532,7 @@ def clean_prose_latex_leaks(text: str) -> str:
     for i in range(0, len(parts), 2):
         seg = parts[i]
         seg = re.sub(r"Sigma_\{([^{}]+)\}\^\{infinity\}", r"$\\sum_{\1}^{\\infty}$", seg)
-        seg = re.sub(r'"left\s*([^"]+?)\s*"right\{\}', r"\1", seg)
+        seg = re.sub(r'"left\s*([^"]+?)\s*"right(?:\{\})?', r"“\1”", seg)
         seg = re.sub(r"มุม(แหลม|ป้าน|เงย|ก้ม)?\s*0\b", lambda m: f"มุม{m.group(1) or ''} $\\theta$", seg)
         seg = re.sub(r"จำนวนจริง\s+ที่สอดคล้อง", r"จำนวนจริง $x$ ที่สอดคล้อง", seg)
         if "\\" not in seg:
@@ -546,7 +547,7 @@ def clean_prose_latex_leaks(text: str) -> str:
             if seg == prev:
                 break
         # Clean escaped punctuation & spacing commands outside math mode
-        seg = seg.replace(r"\%", "%").replace(r"\&", "&").replace(r"\#", "#").replace(r"\_", "_")
+        seg = seg.replace(r"\%", "%").replace(r"\&", "&").replace(r"\#", "#").replace(r"\_", "_").replace(r"\=", "=")
         seg = re.sub(r"\\(?:newline|par)\b\s*", "\n", seg)
         seg = re.sub(r"\\\\\s*", "\n", seg)
         seg = re.sub(r"\\(?:qquad|quad)\b", " ", seg)
@@ -567,6 +568,11 @@ def sanitize_latex_text(text: str) -> str:
     text = re.sub(r"(?<!\\)\bightarrow\b", r"\\rightarrow", text)
     text = re.sub(r"(?<!\\)\bheta\b", r"\\theta", text)
     text = re.sub(r"(?<!\\)\borall\b", r"\\forall", text)
+    # Fix escaped equals (e.g. B(n \= 40)) and trivial denominator-1 fractions (\frac{493}{1} -> 493)
+    text = text.replace(r"\=", "=")
+    text = re.sub(r"\\(?:d|t)?frac\{\s*([+-]?\d+)\s*\}\{\s*1\s*\}", r"\1", text)
+    # Fix common Thai LLM typo
+    text = text.replace("มุมแลาด", "มุมแหลม")
     # Convert Python/SymPy conj(x) / conjugate(x) to standard IPST LaTeX \overline{x}
     text = re.sub(r"(?:\\text\{)?\b(?:conj|conjugate)\b\}?\s*\(([^()]+)\)", r"\\overline{\1}", text)
     # Replace English \text{if} inside piecewise cases with clean Thai \text{ เมื่อ }
@@ -767,8 +773,17 @@ def check_latex_and_choice_quality(
     if re.search(r"มุม(?:แหลม|ป้าน|ฉาก|เงย|ก้ม)?\s*0\b", combined_prose):
         return "Angle variable corrupted to '0' (expected \\theta) in stem/solution"
     if "มุม" in stem_latex and not any(u in stem_latex for u in ("องศา", r"\circ", "°")):
-        if re.search(r"(?:\\)?(?:sin|cos|tan|csc|sec|cot)\s*\(\s*2?\s*0\s*\)", stem_latex):
+        if re.search(r"(?:\\)?(?:sin|cos|tan|csc|sec|cot)(?:\s*\(\s*2?\s*0\s*\)|\s+2?0\b)", stem_latex):
             return "Trig argument corrupted to 0/20 instead of \\theta/2\\theta"
+
+    # Block missing variable/item between commas (e.g. '6, 11, , 18, 20')
+    if re.search(r",\s*,", stem_latex):
+        return "Missing item/variable between commas (', ,') in stem_latex"
+
+    # Block duplicated sub-item labels like '(ค) ... (ค) ...' in logic/statement stems
+    for sub_lbl in ("(ก)", "(ข)", "(ค)", "(ง)"):
+        if stem_latex.count(sub_lbl) > 1:
+            return f"Duplicated sub-item label {sub_lbl!r} in stem_latex"
 
     # Solution self-contradiction gate: catch forced answer jumps like 'a + b + c = -6' followed by 'a + b + c = -5'
     if solution_steps_th:
@@ -833,6 +848,8 @@ def check_latex_and_choice_quality(
             r"\\mathbf\{1\}",
             r"\\textquote(?:single|dbl|left|right|dblleft|dblright)\b",
             r"\\text(?:endash|emdash|ellipsis|degree|baht|bullet|backslash)\b",
+            r'"left\s*[^"]*"right',
+            r"\\=",
             r"```",
             r"\b(?:zoo|NaN)\b",
         ):

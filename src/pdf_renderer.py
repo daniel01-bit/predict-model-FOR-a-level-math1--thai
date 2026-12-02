@@ -133,6 +133,8 @@ def _auto_wrap_bare_latex(text: str, is_choice: bool = False) -> str:
         return text
     stripped = text.strip()
     if is_choice:
+        # Render stacked fractions in choices with display-style sizing (\dfrac) for crisp A4 print readability
+        stripped = re.sub(r"\\(?:t)?frac\{", r"\\dfrac{", stripped)
         if "$" not in stripped and ("\\" in stripped or "^" in stripped or "_" in stripped):
             return f"${stripped}$"
         return stripped
@@ -145,10 +147,9 @@ def _auto_wrap_bare_latex(text: str, is_choice: bool = False) -> str:
 
 
 def _escape_keep_latex(text: str, is_choice: bool = False) -> str:
-    from src.verifier import clean_prose_latex_leaks
+    from src.verifier import sanitize_latex_text
 
-    cleaned = re.sub(r"(?:\\text\{)?\b(?:conj|conjugate)\b\}?\s*\(([^()]+)\)", r"\\overline{\1}", text)
-    cleaned = clean_prose_latex_leaks(cleaned)
+    cleaned = sanitize_latex_text(text)
     wrapped = _auto_wrap_bare_latex(cleaned, is_choice=is_choice)
     return html.escape(wrapped).replace("\n", "<br>")
 
@@ -313,7 +314,13 @@ def _base_head(title: str) -> str:
     margin: 0;
     display: grid;
     grid-template-columns: 1fr;
-    gap: 3px;
+    gap: 5px;
+  }}
+  .choices li {{
+    line-height: 1.85;
+  }}
+  .choices .katex {{
+    font-size: 1.06em;
   }}
   .numeric-box {{
     margin-top: 8px;
