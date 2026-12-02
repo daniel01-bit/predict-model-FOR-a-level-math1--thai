@@ -577,6 +577,13 @@ def sanitize_latex_text(text: str) -> str:
     text = re.sub(r"(?:\\text\{)?\b(?:conj|conjugate)\b\}?\s*\(([^()]+)\)", r"\\overline{\1}", text)
     # Replace English \text{if} inside piecewise cases with clean Thai \text{ เมื่อ }
     text = re.sub(r"\\text\{\s*if\s*\}", r"\\text{ เมื่อ }", text, flags=re.IGNORECASE)
+    # Normalize \( ... \) and \[ ... \] to $ ... $ / $$ ... $$ for universal KaTeX + Streamlit compatibility
+    text = re.sub(r"\\\(([\s\S]*?)\\\)", lambda m: f"${m.group(1).strip()}$", text)
+    text = re.sub(
+        r"\\\[([\s\S]*?)\\\]",
+        lambda m: (f"$$\n{m.group(1).strip()}\n$$" if ("\n" in m.group(1) or r"\begin{" in m.group(1)) else f"${m.group(1).strip()}$"),
+        text,
+    )
     # Only convert literal \n when NOT followed by an ASCII letter (preserves \neq, \neg, \notin, \nu, \nabla)
     text = re.sub(r"\\n(?![a-zA-Z])", "\n", text)
     # Clean raw LaTeX text-mode macros outside $...$ (e.g. \textquotesingle, \textbf, \%, \\)

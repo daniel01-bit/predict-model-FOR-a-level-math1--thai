@@ -125,6 +125,22 @@ def test_persistent_ratings_store_and_summary(tmp_path) -> None:
     assert "mock_test" in summ["by_mode"] and "question" in summ["by_mode"]
 
 
+def test_normalizes_bracket_and_paren_latex_delimiters_for_streamlit() -> None:
+    from src.pdf_renderer import _auto_wrap_bare_latex
+    from src.verifier import sanitize_latex_text
+
+    raw = r"กำหนดให้ $x$ เป็นจำนวนจริงที่สอดคล้องสมการ \[ \log_{2}(x - 3) + \log_{2}(x - 9) = 4 \] จงหาค่า $x$ เมื่อ \( x > 9 \)"
+    wrapped = _auto_wrap_bare_latex(raw)
+    assert r"\[" not in wrapped and r"\]" not in wrapped
+    assert r"\(" not in wrapped and r"\)" not in wrapped
+    assert r"$\log_{2}(x - 3) + \log_{2}(x - 9) = 4$" in wrapped
+    assert r"$x > 9$" in wrapped
+
+    san = sanitize_latex_text(raw)
+    assert r"\[" not in san and r"\]" not in san
+
+
+
 def test_sanitizes_textquotedbl_escaped_eq_denom1_and_thai_typo() -> None:
     from src.pdf_renderer import _auto_wrap_bare_latex, _escape_keep_latex
     from src.verifier import sanitize_latex_text

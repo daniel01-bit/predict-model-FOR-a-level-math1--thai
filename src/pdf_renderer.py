@@ -127,10 +127,28 @@ def _wrap_prose_segment(seg: str) -> str:
     return "".join(chunks)
 
 
+def _normalize_latex_delimiters(text: str) -> str:
+    """Convert \\[ ... \\] and \\( ... \\) into $ ... $ / $$ ... $$ so Streamlit & KaTeX never double-wrap them."""
+    if not text:
+        return text
+    # Convert \( ... \) -> $ ... $
+    text = re.sub(r"\\\(([\s\S]*?)\\\)", lambda m: f"${m.group(1).strip()}$", text)
+    # Convert \[ ... \] -> $$ ... $$ (multiline / environments) or $ ... $ (inline single-line)
+    def _repl_display(m: re.Match) -> str:
+        inner = m.group(1).strip()
+        if "\n" in inner or r"\begin{" in inner:
+            return f"\n$$\n{inner}\n$$\n"
+        return f"${inner}$"
+
+    text = re.sub(r"\\\[([\s\S]*?)\\\]", _repl_display, text)
+    return text
+
+
 def _auto_wrap_bare_latex(text: str, is_choice: bool = False) -> str:
     """Wrap bare LaTeX commands outside $...$ so KaTeX always renders math symbols cleanly."""
     if not text:
         return text
+    text = _normalize_latex_delimiters(text)
     stripped = text.strip()
     if is_choice:
         # Render stacked fractions in choices with display-style sizing (\dfrac) for crisp A4 print readability
