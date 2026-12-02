@@ -12,6 +12,7 @@ import streamlit as st
 
 from src import results_store as rs
 from src.eval_quality import build_quality_report, load_keys, load_ratings
+from src.ratings import DEFAULT_RATINGS_PATH, get_rating_summary, load_effective_ratings, ratings_to_jsonl_bytes
 from src.run_log import runs_dir
 
 _RUN_GROUP_CANDIDATES = ("model", "provider", "prompt_version", "audit_mode", "mode", "difficulty_level", "source", "status", "git_commit")
@@ -69,6 +70,17 @@ def _tab_overview(runs: pd.DataFrame, items: pd.DataFrame, quality: dict | None,
         q3.metric("κ ผู้ประเมิน", "—" if kappa is None else f"{kappa:.2f}")
     else:
         st.caption("ยังไม่มีผลการให้คะแนน ดูวิธีทำในแท็บ \"คุณภาพโจทย์\"")
+
+    st.markdown("**รีวิวข้อสอบ (ดาวจากผู้ใช้)**")
+    rsumm = get_rating_summary()
+    if rsumm.get("count", 0) > 0:
+        r1, r2, r3 = st.columns(3)
+        r1.metric("ดาวเฉลี่ยรวม", f"★ {rsumm['average']:.2f} / 5.00")
+        r2.metric("จำนวนข้อ / ฉบับที่รีวิว", rsumm["count"])
+        five_cnt = int(rsumm.get("distribution", {}).get("5", 0))
+        r3.metric("ได้ 5 ดาว", f"{five_cnt} ({five_cnt / rsumm['count'] * 100:.0f}%)")
+    else:
+        st.caption("ยังไม่มีรีวิวดาว — เมื่อให้ดาวหลังสร้างข้อสอบ ระบบจะบันทึกไว้ตลอดและสรุปในแท็บ \"รีวิวข้อสอบ\"")
 
     st.markdown("**การทำนายบท**")
     years = rs.list_forecasts()
@@ -251,6 +263,150 @@ def _tab_experiments() -> None:
                 st.rerun()
 
 
+_MODE_DISPLAY = {
+    "question": "QUESTION (1 ข้อ)",
+    "mini_test": "MINI-TEST (15 ข้อ)",
+    "mock_test": "MOCK-TEST (30 ข้อ)",
+}
+
+_LEVEL_DISPLAY = {
+    1: "Level 1 (A-Level)",
+    2: "Level 2 (+50%)",
+    3: "Level 3 (+125%)",
+}
+
+
+def _tab_reviews() -> None:
+    extra_blobs: list[bytes] = st.session_state.get("dash_review_uploads") or []
+    summary = get_rating_summary(extra_jsonl_bytes=extra_blobs)
+    rows = load_effective_ratings(extra_jsonl_bytes=extra_blobs)
+
+    if not rows:
+        st.info(
+            "ยังไม่มีประวัติรีวิวข้อสอบ — กดให้ดาว 1–5 ดาวหลังทำข้อเดี่ยว, Mini-Test หรือ Mock-Test "
+            f"ระบบจะบันทึกถาวรลง `{DEFAULT_RATINGS_PATH.name}` และคำนวณค่าเฉลี่ยให้อัตโนมัติ"
+        )
+    else:
+        count = summary["count"]
+        avg = summary["average"]
+        dist = summary["distribution"]
+        five_cnt = int(dist.get("5", 0))
+
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("ดาวเฉลี่ยทั้งหมด", f"★ {avg:.2f} / 5.00")
+        c2.metric("จำนวนข้อ / ฉบับที่รีวิว", count)
+        c3.metric("ได้ 5 ดาว", f"{five_cnt} ({five_cnt / count * 100:.0f}%)")
+        c4.metric("จำนวนครั้งที่บันทึกทั้งหมด", summary.get("total_events", count))
+
+        col_chart, col_break = st.columns([1.15, 1])
+        with col_chart:
+            st.markdown("**การกระจายคะแนนดาว (1–5 ดาว)**")
+            dist_df = pd.DataFrame(
+                [{"ดาว": f"{s} ดาว", "จำนวน": int(dist.get(str(s), 0))} for s in range(1, 6)]
+            ).set_index("ดาว")
+            st.bar_chart(dist_df)
+
+        with col_break:
+            st.markdown("**ค่าเฉลี่ยแยกตามโหมด**")
+            mode_rows = [
+                {
+                    "โหมด": _MODE_DISPLAY.get(m, m),
+                    "จำนวนที่รีวิว": info["count"],
+                    "ดาวเฉลี่ย": f"★ {info['average']:.2f}",
+                }
+                for m, info in summary.get("by_mode", {}).items()
+            ]
+            if mode_rows:
+                st.dataframe(pd.DataFrame(mode_rows), use_container_width=True, hide_index=True)
+
+            st.markdown("**ค่าเฉลี่ยแยกตามระดับความยาก**")
+            lv_rows = [
+                {
+                    "ระดับความยาก": _LEVEL_DISPLAY.get(int(lv), f"Level {lv}"),
+                    "จำนวนที่รีวิว": info["count"],
+                    "ดาวเฉลี่ย": f"★ {info['average']:.2f}",
+                }
+                for lv, info in summary.get("by_level", {}).items()
+            ]
+            if lv_rows:
+                st.dataframe(pd.DataFrame(lv_rows), use_container_width=True, hide_index=True)
+
+        st.markdown("**รายการข้อสอบ / ฉบับที่รีวิวทั้งหมด (บันทึกถาวร)**")
+        f1, f2 = st.columns(2)
+        mode_opts = ["ทั้งหมด"] + sorted({_MODE_DISPLAY.get(str(r.get("mode", "")), str(r.get("mode", ""))) for r in rows})
+        lv_opts = ["ทั้งหมด"] + sorted({_LEVEL_DISPLAY.get(int(r.get("difficulty_level") or 1), f"Level {r.get('difficulty_level')}") for r in rows})
+        sel_mode = f1.selectbox("กรองตามโหมด", mode_opts, key="dash_rev_mode")
+        sel_lv = f2.selectbox("กรองตามระดับความยาก", lv_opts, key="dash_rev_lv")
+
+        table_rows = []
+        for r in rows:
+            m_raw = str(r.get("mode") or "mock_test")
+            m_lbl = _MODE_DISPLAY.get(m_raw, m_raw)
+            lv_int = int(r.get("difficulty_level") or 1)
+            lv_lbl = _LEVEL_DISPLAY.get(lv_int, f"Level {lv_int}")
+            if sel_mode != "ทั้งหมด" and m_lbl != sel_mode:
+                continue
+            if sel_lv != "ทั้งหมด" and lv_lbl != sel_lv:
+                continue
+            stars_n = int(r.get("stars") or 0)
+            q_cnt = int(r.get("question_count") or 0)
+            default_lbl = f"{m_lbl}" + (f" ({q_cnt} ข้อ)" if q_cnt and m_raw != "question" else "")
+            item_lbl = str(r.get("item_label") or "").strip() or default_lbl
+            preview = str(r.get("stem_preview") or "").strip()
+            table_rows.append(
+                {
+                    "เวลา": str(r.get("timestamp") or "").replace("T", " "),
+                    "โหมด": m_lbl,
+                    "ข้อ / ฉบับที่รีวิว": item_lbl,
+                    "ตัวอย่างโจทย์": preview or "—",
+                    "ระดับความยาก": lv_lbl,
+                    "ดาว": f"{'★' * stars_n}{'☆' * (5 - stars_n)} ({stars_n}/5)",
+                    "คะแนน": stars_n,
+                    "โมเดล": str(r.get("model") or r.get("provider") or "—"),
+                    "รหัสชุด": str(r.get("job_id") or r.get("rating_id") or "—"),
+                }
+            )
+
+        df_rev = pd.DataFrame(table_rows)
+        if not df_rev.empty:
+            filt_avg = df_rev["คะแนน"].mean()
+            st.caption(f"แสดง {len(df_rev)} รายการ · ค่าเฉลี่ยตามตัวกรอง: ★ {filt_avg:.2f} / 5.00")
+            st.dataframe(df_rev.drop(columns=["คะแนน"]), use_container_width=True, hide_index=True)
+        else:
+            st.caption("ไม่พบรายการที่ตรงกับตัวกรอง")
+
+    st.markdown("---")
+    d1, d2, d3 = st.columns(3)
+    raw_bytes = ratings_to_jsonl_bytes()
+    with d1:
+        if rows:
+            csv_bytes = pd.DataFrame(rows).to_csv(index=False).encode("utf-8-sig")
+            st.download_button(
+                "ดาวน์โหลดรีวิวทั้งหมด (CSV)",
+                data=csv_bytes,
+                file_name="exam_reviews.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+    with d2:
+        st.download_button(
+            "ดาวน์โหลด user_ratings.jsonl",
+            data=raw_bytes,
+            file_name="user_ratings.jsonl",
+            mime="application/json",
+            disabled=not raw_bytes,
+            use_container_width=True,
+            help="ไฟล์บันทึกถาวรที่ data/reports/user_ratings.jsonl (บน Streamlit Cloud ควรดาวน์โหลดสำรองไว้)",
+        )
+    with d3:
+        up = st.file_uploader("นำเข้า user_ratings.jsonl เพิ่มเติม", type=["jsonl"], accept_multiple_files=True, key="dash_rev_up")
+        if up:
+            blobs = [f.getvalue() for f in up]
+            if blobs != extra_blobs:
+                st.session_state.dash_review_uploads = blobs
+                st.rerun()
+
+
 def render_dashboard() -> None:
     st.markdown("## Dashboard ผลที่บันทึกไว้")
     uploads = st.session_state.get("dash_run_uploads") or []
@@ -258,7 +414,9 @@ def render_dashboard() -> None:
     quality = rs.load_quality_report()
     backtest = rs.load_backtest()
 
-    t0, t1, t2, t3, t4 = st.tabs(["ภาพรวม", "การสร้างโจทย์", "คุณภาพโจทย์", "ทำนาย vs จริง", "สมุดการทดลอง"])
+    t0, t1, t2, t_rev, t3, t4 = st.tabs(
+        ["ภาพรวม", "การสร้างโจทย์", "คุณภาพโจทย์", "รีวิวข้อสอบ", "ทำนาย vs จริง", "สมุดการทดลอง"]
+    )
     with t0:
         _tab_overview(runs, items, quality, backtest)
     with t1:
@@ -283,6 +441,8 @@ def render_dashboard() -> None:
             )
     with t2:
         _tab_quality(quality)
+    with t_rev:
+        _tab_reviews()
     with t3:
         _tab_forecast(backtest)
     with t4:

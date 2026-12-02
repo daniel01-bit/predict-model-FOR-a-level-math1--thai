@@ -1318,6 +1318,20 @@ def _render_optional_rating_bar(res: dict, label: str = "ให้คะแน�
         unsafe_allow_html=True,
     )
 
+    items = res.get("items") or []
+    mode_val = str(res.get("mode") or "mock_test")
+    stamp_val = str(res.get("stamp") or "")
+    if mode_val == "question" and items:
+        q0 = items[0]
+        ch = str(q0.get("chapter_th") or q0.get("chapter_id") or "ข้อเดี่ยว")
+        sk = str(q0.get("sub_skill_id") or "")
+        item_label = f"ข้อเดี่ยว • {ch}" + (f" ({sk})" if sk else "")
+        stem_preview = re.sub(r"\s+", " ", str(q0.get("stem_latex") or "")).strip()[:120]
+    else:
+        mode_title = MODE_LABELS.get(mode_val, (mode_val.upper(), ""))[0]
+        item_label = f"{mode_title} ({len(items)} ข้อ) • Level {diff_lv}" + (f" • {stamp_val}" if stamp_val else "")
+        stem_preview = ""
+
     cols = st.columns([0.52, 0.52, 0.52, 0.52, 0.52, 7.4], gap="small")
     for star in range(1, 6):
         is_on = star <= chosen
@@ -1327,12 +1341,14 @@ def _render_optional_rating_bar(res: dict, label: str = "ให้คะแน�
             if st.button(glyph, key=f"rate_star_{state_tag}_{star}_{safe_job}"):
                 record_rating(
                     stars=star,
-                    mode=str(res.get("mode") or "mock_test"),
+                    mode=mode_val,
                     difficulty_level=diff_lv,
                     job_id=job_key,
                     provider=str(st.session_state.get("provider") or ""),
                     model=str(st.session_state.get("model") or ""),
-                    question_count=len(res.get("items") or []),
+                    question_count=len(items),
+                    item_label=item_label,
+                    stem_preview=stem_preview,
                 )
                 rated_map[job_key] = star
                 st.rerun()

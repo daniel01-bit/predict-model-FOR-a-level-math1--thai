@@ -483,6 +483,8 @@ class RatingRequest(BaseModel):
     provider: str = Field(default="")
     model: str = Field(default="")
     question_count: int = Field(default=0, ge=0)
+    item_label: str = Field(default="")
+    stem_preview: str = Field(default="")
     comment: str = Field(default="")
 
 
@@ -494,14 +496,32 @@ def api_get_ratings() -> dict:
 @app.post("/api/ratings")
 def api_post_rating(req: RatingRequest) -> dict:
     job = JOBS.get(req.job_id) if req.job_id else None
+    mode = job.mode if job else req.mode
+    items = job.items if job else []
+    diff_lv = job.difficulty_level if job else req.difficulty_level
+    item_label = req.item_label
+    stem_preview = req.stem_preview
+    if not item_label:
+        if mode == "question" and items:
+            q0 = items[0]
+            ch = q0.get("chapter_th") or q0.get("chapter_id") or "ข้อเดี่ยว"
+            sk = q0.get("sub_skill_id") or ""
+            item_label = f"ข้อเดี่ยว • {ch}" + (f" ({sk})" if sk else "")
+            if not stem_preview:
+                stem_preview = str(q0.get("stem_latex") or "").replace("\n", " ")[:120]
+        else:
+            mode_names = {"mini_test": "MINI-TEST", "mock_test": "MOCK-TEST", "question": "QUESTION"}
+            item_label = f"{mode_names.get(mode, mode.upper())} ({len(items) or req.question_count} ข้อ) • Level {diff_lv}"
     return record_rating(
         stars=req.stars,
-        mode=job.mode if job else req.mode,
-        difficulty_level=job.difficulty_level if job else req.difficulty_level,
+        mode=mode,
+        difficulty_level=diff_lv,
         job_id=req.job_id,
         provider=job.provider if job else req.provider,
         model=job.model if job else req.model,
-        question_count=len(job.items) if job else req.question_count,
+        question_count=len(items) if job else req.question_count,
+        item_label=item_label,
+        stem_preview=stem_preview,
         comment=req.comment,
     )
 

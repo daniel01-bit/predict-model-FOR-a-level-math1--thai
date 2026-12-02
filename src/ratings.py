@@ -25,6 +25,8 @@ def record_rating(
     model: str = "",
     question_count: int = 0,
     comment: str = "",
+    item_label: str = "",
+    stem_preview: str = "",
     ratings_path: Path = DEFAULT_RATINGS_PATH,
 ) -> dict:
     """Persist a 1-5 star rating (append-only JSONL) and return updated summary stats."""
@@ -41,6 +43,8 @@ def record_rating(
         "provider": str(provider or "").strip(),
         "model": str(model or "").strip(),
         "question_count": int(question_count or 0),
+        "item_label": str(item_label or "").strip()[:160],
+        "stem_preview": str(stem_preview or "").strip()[:160],
         "stars": stars_int,
         "comment": str(comment or "").strip()[:300],
     }
@@ -54,21 +58,77 @@ def record_rating(
     return {"ok": True, "entry": entry, "summary": summary}
 
 
-def get_rating_summary(ratings_path: Path = DEFAULT_RATINGS_PATH) -> dict:
-    """Return aggregate rating statistics (deduping repeat clicks on the same job_id by latest)."""
+def _read_raw_rows(ratings_path: Path = DEFAULT_RATINGS_PATH) -> list[dict]:
     if not ratings_path.exists():
-        return {
-            "count": 0,
-            "total_events": 0,
-            "average": 0.0,
-            "distribution": {"1": 0, "2": 0, "3": 0, "4": 0, "5": 0},
-            "by_mode": {},
-            "recent": [],
-        }
-
+        return []
     rows: list[dict] = []
     with _LOCK:
         for line in ratings_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+                if 1 <= int(obj.get("stars", 0)) <= 5:
+                    rows.append(obj)
+            except Exception:
+                continue
+    return rows
+
+
+def _dedupe_latest_per_job(rows: list[dict]) -> list[dict]:
+    """Keep latest rating per job_id so updating stars on the same exam/question doesn't double-count."""
+    effective: list[dict] = []
+    seen_jobs: dict[str, int] = {}
+    for r in rows:
+        jid = str(r.get("job_id") or "").strip()
+        if jid:
+            if jid in seen_jobs:
+                effective[seen_jobs[jid]] = r
+            else:
+                seen_jobs[jid] = len(effective)
+                effective.append(r)
+        else:
+            effective.append(r)
+    return effective
+
+
+def load_effective_ratings(
+    ratings_path: Path = DEFAULT_RATINGS_PATH,
+    extra_jsonl_bytes: list[bytes] | None = None,
+) -> list[dict]:
+    """Return all deduplicated ratings (latest per job_id), newest first, for Dashboard display."""
+    rows = _read_raw_rows(ratings_path)
+    for blob in extra_jsonl_bytes or []:
+        for line in blob.decode("utf-8", errors="ignore").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+                if 1 <= int(obj.get("stars", 0)) <= 5:
+                    rows.append(obj)
+            except Exception:
+                continue
+    return _dedupe_latest_per_job(rows)[::-1]
+
+
+def ratings_to_jsonl_bytes(ratings_path: Path = DEFAULT_RATINGS_PATH) -> bytes:
+    """Export raw persistent ratings JSONL for archival/download."""
+    if not ratings_path.exists():
+        return b""
+    with _LOCK:
+        return ratings_path.read_bytes()
+
+
+def get_rating_summary(
+    ratings_path: Path = DEFAULT_RATINGS_PATH,
+    extra_jsonl_bytes: list[bytes] | None = None,
+) -> dict:
+    """Return aggregate rating statistics (deduping repeat clicks on the same job_id by latest)."""
+    rows = _read_raw_rows(ratings_path)
+    for blob in extra_jsonl_bytes or []:
+        for line in blob.decode("utf-8", errors="ignore").splitlines():
             line = line.strip()
             if not line:
                 continue
@@ -86,35 +146,34 @@ def get_rating_summary(ratings_path: Path = DEFAULT_RATINGS_PATH) -> dict:
             "average": 0.0,
             "distribution": {"1": 0, "2": 0, "3": 0, "4": 0, "5": 0},
             "by_mode": {},
+            "by_level": {},
             "recent": [],
         }
 
-    # Latest rating per job_id so changing a star on the same exam doesn't double-count
-    effective: list[dict] = []
-    seen_jobs: dict[str, int] = {}
-    for r in rows:
-        jid = str(r.get("job_id") or "").strip()
-        if jid:
-            if jid in seen_jobs:
-                effective[seen_jobs[jid]] = r
-            else:
-                seen_jobs[jid] = len(effective)
-                effective.append(r)
-        else:
-            effective.append(r)
-
+    effective = _dedupe_latest_per_job(rows)
     dist = Counter(str(int(r["stars"])) for r in effective)
     avg = round(sum(int(r["stars"]) for r in effective) / len(effective), 2)
 
     by_mode: dict[str, dict] = {}
+    by_level: dict[str, dict] = {}
     for r in effective:
         m = str(r.get("mode") or "mock_test")
-        bucket = by_mode.setdefault(m, {"count": 0, "sum": 0})
-        bucket["count"] += 1
-        bucket["sum"] += int(r["stars"])
+        bm = by_mode.setdefault(m, {"count": 0, "sum": 0})
+        bm["count"] += 1
+        bm["sum"] += int(r["stars"])
+
+        lv = str(int(r.get("difficulty_level") or 1))
+        bl = by_level.setdefault(lv, {"count": 0, "sum": 0})
+        bl["count"] += 1
+        bl["sum"] += int(r["stars"])
+
     by_mode_out = {
         m: {"count": b["count"], "average": round(b["sum"] / b["count"], 2)}
         for m, b in by_mode.items()
+    }
+    by_level_out = {
+        lv: {"count": b["count"], "average": round(b["sum"] / b["count"], 2)}
+        for lv, b in sorted(by_level.items())
     }
 
     return {
@@ -123,5 +182,6 @@ def get_rating_summary(ratings_path: Path = DEFAULT_RATINGS_PATH) -> dict:
         "average": avg,
         "distribution": {str(i): dist.get(str(i), 0) for i in range(1, 6)},
         "by_mode": by_mode_out,
+        "by_level": by_level_out,
         "recent": effective[-10:][::-1],
     }
