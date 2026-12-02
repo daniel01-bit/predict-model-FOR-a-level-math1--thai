@@ -92,7 +92,7 @@ def cmd_backtest(args: argparse.Namespace) -> int:
         print("No data in data/parsed/ or data/metadata/. Ingest Tier 1 PDFs first.")
         return 1
     print(f"Loaded {len(questions)} questions from {source}")
-    report = run_walk_forward_ablation(questions)
+    report = run_walk_forward_ablation(questions, test_years_be=args.test_years or None)
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     out_path = REPORTS_DIR / "ablation_backtest.json"
     out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -241,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_bt = sub.add_parser("backtest", help="Run walk-forward ablation backtest")
+    p_bt.add_argument("--test-years", type=int, nargs="*", help="Years to test, e.g. 2566 2567 2568 2569 (default: last 2)")
     p_bt.set_defaults(func=cmd_backtest)
 
     p_fc = sub.add_parser("forecast", help="Generate A-Level forecast & 30-slot Blueprint plan")
