@@ -22,6 +22,7 @@
 | Size | ~11,700 lines of Python (including tests) |
 | Tests | 58 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard; no test measures question quality |
 | Question quality | **Not measured yet.** The rating tools are ready (`eval/RUBRIC.md`, `eval-sheet`, `eval-report`), but no human ratings have been collected, so no figure exists for how many generated questions are correct, clear, or on-level |
+| Quality pilot | **Planned, not rated yet.** First step: 20 generated questions (+5 real past-exam questions mixed in blind) rated by the author alone ([ROADMAP.md](ROADMAP.md), Phase 1 step 0). Any figure from it will be labeled **"pilot, 1 rater, n=20, 95% CI"**: the CI is wide and one rater gives no Cohen's κ. The 120-item, 2–3-rater study remains the goal. Star ratings from the public Streamlit site are not used as quality evidence |
 | Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
 | Topic-weighting evidence | **Weak.** Only 4 test years (2566–2569), hyperparameters tuned on those same years, and only a small Brier gain over a plain unweighted count. See the backtest section |
 | Data | Past-exam question text is **not committed** (copyright). `data/metadata/exam_metadata.jsonl` holds year / chapter / sub-skill labels only for the 892 parsed questions (150 A-Level/Saman + 742 older), which is enough to re-run `python -m src.pipeline backtest --test-years 2566 2567 2568 2569` from a fresh clone |
@@ -162,6 +163,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 | ขนาด | ~11,700 บรรทัด (รวมเทสต์) |
 | เทสต์ | 58 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
 | คุณภาพโจทย์ | **ยังไม่เคยวัด** เครื่องมือให้คะแนนพร้อมแล้ว (`eval/RUBRIC.md`) แต่ยังไม่มีคนตรวจ จึงยังไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % |
+| Pilot คุณภาพ | **วางแผนแล้ว ยังไม่ได้ให้คะแนน** ขั้นแรก: โจทย์ AI 20 ข้อ (+ข้อสอบจริง 5 ข้อผสมแบบ blind) ผู้จัดทำตรวจคนเดียว ([ROADMAP.md](ROADMAP.md)) ตัวเลขที่ได้ต้องติดป้าย **"pilot, 1 rater, n=20, 95% CI"** เสมอ เพราะช่วงความเชื่อมั่นกว้างและคนเดียวคำนวณ κ ไม่ได้ เป้าหมายจริงยังเป็นชุด 120 ข้อ ผู้ประเมิน 2–3 คน ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะไม่นับเป็นหลักฐานคุณภาพ |
 | หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และชนะการ "นับความถี่ตรงๆ" แค่นิดเดียว |
 | ข้อมูล | ตัวโจทย์ข้อสอบจริง **ไม่ได้อัปขึ้น repo** (ลิขสิทธิ์) แต่ `data/metadata/` เก็บปี/บท/ทักษะของ 892 ข้อไว้ จึงรัน backtest ซ้ำจาก clone เปล่าได้ |
 
