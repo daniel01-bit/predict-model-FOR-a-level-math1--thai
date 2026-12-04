@@ -245,6 +245,33 @@ def test_rating_sheet_is_blind_and_report_summarises(tmp_path, monkeypatch):
     assert rep["agreement"]["answer_correct"]["pairs"]["A|B"]["kappa"] == 0.5
 
 
+def test_rating_sheet_shows_ai_and_real_items_the_same_way(tmp_path, monkeypatch):
+    """Chapter names and MCQ answer keys must not reveal which rows are real exam questions."""
+    import src.backtest as bt
+    import src.eval_quality as eq
+
+    monkeypatch.setattr(eq, "EVAL_DIR", tmp_path / "eval")
+    exam = tmp_path / "exam.json"
+    exam.write_text(json.dumps([
+        {"slot_number": 1, "chapter_id": "calculus", "chapter_th": "แคลคูลัสเบื้องต้น", "question_format": "mcq_5",
+         "stem_latex": "AI", "choices_latex": ["1", "2", "3", "4", "5"], "answer": "2"}
+    ]), encoding="utf-8")
+
+    class _Real:
+        def model_dump(self, mode="json"):
+            return {"tier": "tier_1_target", "primary_chapter": "calculus", "sub_skills": ["limit_continuity"],
+                    "question_format": "mcq_5", "stem_latex": "REAL", "choices_latex": ["1", "2", "3", "4", "5"],
+                    "answer": "(4)", "question_id": "a66-01"}
+
+    monkeypatch.setattr(bt, "load_jsonl_dataset", lambda paths: [_Real()])
+    sheet, _ = build_rating_sheet([exam], n=1, real_paths=[tmp_path / "x.jsonl"], n_real=1, tag="b")
+    with sheet.open(encoding="utf-8-sig") as fh:
+        rows = {r["question"]: r for r in csv.DictReader(fh)}
+    assert rows["AI"]["chapter"] == rows["REAL"]["chapter"] == eq._chapter_display("calculus")
+    assert rows["AI"]["chapter"] != "calculus"
+    assert rows["AI"]["answer_key"] == "2" and rows["REAL"]["answer_key"] == "4"
+
+
 # ----------------------------------------------------------------------------- experiments
 def test_experiment_log_accepts_new_columns(results_tmp):
     rs.append_experiment({"change": "a", "metric": "m"})

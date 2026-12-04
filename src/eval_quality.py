@@ -73,6 +73,35 @@ def _rate(flags: list[bool]) -> dict:
 
 
 # ----------------------------------------------------------------------------- rating sheet
+_CHAPTER_NAMES: dict[str, str] | None = None
+
+
+def _chapter_display(chapter_id: str) -> str:
+    """Thai chapter name from the curriculum, the same for AI and real items (keeps the sheet blind).
+
+    Generated items carry ``chapter_th`` but real ones only ``primary_chapter``; showing each
+    source's own field would reveal which rows are real.
+    """
+    global _CHAPTER_NAMES
+    if _CHAPTER_NAMES is None:
+        try:
+            from src.frequency_forecaster import load_curriculum
+
+            _CHAPTER_NAMES = {c["chapter_id"]: c["name_th"] for c in load_curriculum().get("chapters", [])}
+        except Exception:
+            _CHAPTER_NAMES = {}
+    return _CHAPTER_NAMES.get(chapter_id, chapter_id)
+
+
+def _answer_display(answer, question_format: str) -> str:
+    """Same answer-key format for both sources: MCQ keys as a bare choice number."""
+    text = str(answer if answer is not None else "").strip()
+    if question_format == "mcq_5":
+        digits = text.strip("()（）. ").removeprefix("ข้อ").strip("()（）. ")
+        if digits in {"1", "2", "3", "4", "5"}:
+            return digits
+    return text
+
 def _load_exam_items(paths: list[Path]) -> list[dict]:
     items: list[dict] = []
     for p in paths:
@@ -142,11 +171,11 @@ def build_rating_sheet(
             ws.writerow(
                 {
                     "item_id": item_id,
-                    "chapter": it.get("chapter_th") or it.get("chapter_id", ""),
+                    "chapter": _chapter_display(it.get("chapter_id", "")),
                     "format": it.get("question_format", ""),
                     "question": it.get("stem_latex", ""),
                     "choices": " | ".join(f"({j}) {c}" for j, c in enumerate(choices, start=1)),
-                    "answer_key": it.get("answer", ""),
+                    "answer_key": _answer_display(it.get("answer", ""), it.get("question_format", "")),
                     # Real questions have no stored solution; show none for either source to keep it blind.
                     "solution": "",
                 }

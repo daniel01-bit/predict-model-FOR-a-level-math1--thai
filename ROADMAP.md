@@ -68,6 +68,10 @@ python -c "import csv; keep=['item_id','rater','answer_correct','clarity','in_sy
 python -m src.pipeline eval-report
 ```
 
+ถ้าขั้นที่ 2 ขึ้น `WARNING` แปลว่าได้โจทย์ไม่ครบ: โจทย์ AI ไม่ถึง 20 ข้อ ให้ใส่ `--exam` หลายไฟล์ ข้อสอบจริงไม่ถึง 5 ข้อ ให้เช็กว่ามี `data/parsed/*.jsonl` อยู่จริง (ถ้าไม่มี pilot จะไม่มีกลุ่มควบคุม) ให้แก้แล้วรันขั้นที่ 2 ใหม่ก่อนเริ่มให้คะแนน
+
+**ตอน commit:** ใช้ `git add eval/keys/key_pilot1.csv eval/ratings/pilot1_owner.csv` แค่สองไฟล์ ห้ามใช้ `git add .` เพราะ `data/reports/alevel_2570_mock.json` (โจทย์ที่สร้าง) และ `results/quality_report.json` จะติดไปด้วย ส่วน `eval/sheets/` ถูก ignore อยู่แล้ว
+
 ถ้าไฟล์ที่สร้างมีโจทย์ไม่ถึง 20 ข้อ ให้ใส่ `--exam` หลายไฟล์ได้ ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะ **ไม่นับ** เป็นหลักฐานคุณภาพ (ไม่ blind ไม่มี rubric ไม่รู้ว่าใครให้)
 
 ### ชุดเต็ม (เป้าหมายของ Phase 1)

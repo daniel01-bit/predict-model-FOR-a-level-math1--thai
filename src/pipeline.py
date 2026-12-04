@@ -141,6 +141,22 @@ def cmd_eval_sheet(args: argparse.Namespace) -> int:
         exam_paths, n=args.n, real_paths=real_paths, n_real=args.n_real, tag=args.tag, seed=args.seed
     )
     print(f"Rating sheet (give to raters): {sheet}\nAnswer key (keep hidden until rating is done): {key}")
+    import csv as _csv
+
+    with key.open(encoding="utf-8") as fh:
+        sources = [r["source"] for r in _csv.DictReader(fh)]
+    n_gen, n_real = sources.count("generated"), sources.count("real")
+    print(f"Items: {n_gen} generated + {n_real} real")
+    problems = []
+    if n_gen < args.n:
+        problems.append(f"only {n_gen} generated questions found (asked for {args.n}); pass more --exam files")
+    if n_real < args.n_real:
+        problems.append(
+            f"only {n_real} real questions found (asked for {args.n_real}); check data/parsed/*.jsonl or --real"
+        )
+    if problems:
+        print("WARNING: " + "; ".join(problems))
+        return 1
     return 0
 
 
