@@ -376,6 +376,12 @@ def _tab_reviews() -> None:
             st.caption("ไม่พบรายการที่ตรงกับตัวกรอง")
 
     st.markdown("---")
+    from src.ratings_sync import is_enabled as _backup_on
+
+    if _backup_on():
+        st.caption("สำรองอัตโนมัติ: เปิดอยู่ ทุกรีวิวถูกบันทึกลง GitHub (บรานช์ `data`) และโหลดกลับเองเมื่อแอปรีสตาร์ท")
+    else:
+        st.caption("สำรองอัตโนมัติ: ปิดอยู่ (ยังไม่ได้ตั้ง `RATINGS_GITHUB_TOKEN`) รีวิวจะหายเมื่อแอปบน Streamlit Cloud รีสตาร์ท")
     d1, d2, d3 = st.columns(3)
     raw_bytes = ratings_to_jsonl_bytes()
     with d1:
