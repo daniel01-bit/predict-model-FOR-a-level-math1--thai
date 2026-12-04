@@ -22,6 +22,7 @@
 | ล็อกคำทำนายปี 2570 ก่อนสอบ (`results/forecast_2570/prediction_frozen.json`) + ตัวให้คะแนนหลังสอบ | ✅ เสร็จ รอผลสอบจริง |
 | run log การสร้างโจทย์ทุกรอบ (`results/runs/`) + หน้า Dashboard | ✅ เสร็จ |
 | เครื่องมือ Phase 1: ใบประเมินแบบ blind, `eval/RUBRIC.md`, รายงาน Wilson CI + Cohen's κ | ✅ เครื่องมือพร้อม **ยังต้องหาคนตรวจและให้คะแนนจริง** |
+| Phase 1 ขั้น 0: Pilot 20 ข้อ ผู้จัดทำตรวจคนเดียว | ⏳ วางแผนแล้ว ยังไม่ได้ให้คะแนน (ยังไม่มีตัวเลข) |
 | Phase 3 ข้อ 1: audit fail-closed | ✅ เสร็จ (ตัวนับ `audit_error`, `audit_reject` อยู่ใน run log) |
 | Phase 4 ข้อ 1: baseline "ออกเหมือนปีที่แล้ว" และ "นับความถี่ตรงๆ" | ✅ รันแล้ว: model_c ชนะ "นับความถี่ตรงๆ" 4/4 ปี แต่ห่างแค่ 0.009 Brier (ดูตารางใน README) |
 | Phase 4 ข้อ 5: metadata สำหรับรัน backtest จาก clone เปล่า | ✅ commit `data/metadata/exam_metadata.jsonl` แล้ว (892 ข้อ ไม่มีตัวโจทย์) |
@@ -31,6 +32,45 @@
 ---
 
 ## Phase 1 — สร้างชุดวัดผลคุณภาพโจทย์ (1–2 สัปดาห์) ⭐ สำคัญที่สุด
+
+### ขั้น 0 — Pilot 20 ข้อ (ผู้จัดทำตรวจคนเดียว) ทำก่อนชุดเต็ม
+
+เป้าหมาย: ลองใช้ rubric และเครื่องมือกับของจริงให้ครบหนึ่งรอบ หาปัญหาของ rubric/ใบประเมิน และได้ตัวเลขคร่าวๆ ก่อนลงแรงกับชุดเต็ม 120 ข้อ
+
+- โจทย์ที่ AI สร้าง **20 ข้อ** (seed คงที่ `2570`) ผสม **ข้อสอบจริง 5 ข้อ** เป็นกลุ่มควบคุม สลับลำดับในใบประเมินแบบ blind (ใบประเมินมี `item_id` อย่างเดียว ไม่บอกว่าข้อไหนมาจากไหน)
+- ผู้ประเมิน **1 คน คือผู้จัดทำเอง** ให้คะแนนตาม `eval/RUBRIC.md` ห้ามเปิด `eval/keys/key_pilot1.csv` จนกว่าจะกรอกครบ
+- **ข้อจำกัดที่ต้องบอกทุกครั้งที่รายงาน:**
+  - n=20 ช่วงความเชื่อมั่น 95% (Wilson) จะกว้างมาก ราว ±15–20 จุด (ตัวอย่างสมมติ: ถ้าถูก 16/20 ช่วงจะเป็นประมาณ 58–92%)
+  - ผู้ประเมินคนเดียว **คำนวณ Cohen's κ ไม่ได้** จึงไม่รู้ว่าเกณฑ์ชัดพอให้คนอื่นตัดสินเหมือนกันไหม
+  - ผู้ประเมินเป็นคนสร้างระบบเอง ไม่ใช่คนกลาง และอาจจำสไตล์ของโจทย์ AI ได้ ทำให้ blind ไม่สมบูรณ์
+  - ข้อสอบจริง 5 ข้อใช้แค่เช็กว่าผู้ประเมินไม่เข้มหรือหย่อนเกินไป น้อยเกินจะใช้เป็นเพดานที่เชื่อถือได้
+- รายงานผลต้องติดป้าย **"pilot, 1 rater, n=20, 95% CI"** เสมอ และห้ามใช้แทนผลชุดเต็ม
+- **เป้าหมายจริงยังเป็นชุดเต็ม 120 ข้อ ผู้ประเมิน 2–3 คน ตามข้อ 1–4 ด้านล่าง** pilot เป็นแค่ขั้นทดลอง
+
+**คำสั่งที่ต้องรันบนเครื่องผู้จัดทำ** (ใน repo ยังไม่มีไฟล์โจทย์ที่สร้างแล้ว และข้อสอบจริง `data/parsed/` ไม่ได้ commit การสร้างโจทย์ต้องใช้ API key จึงต้องรันเอง):
+
+```bash
+# 1) สร้างโจทย์ 30 ข้อ (ต้องมี data/parsed/*.jsonl และ API key ใน .env)
+#    ได้ data/reports/alevel_2570_mock.json
+#    (หรือสร้างจากแอป Streamlit/เว็บบนเครื่องตัวเอง แล้วใช้ data/reports/jobs/<job_id>/exam.json แทน)
+python -m src.pipeline generate --limit 30
+
+# 2) สร้างใบประเมิน pilot: สุ่มโจทย์ AI 20 ข้อ + ข้อสอบจริง 5 ข้อ จาก data/parsed/ (seed คงที่)
+python -m src.pipeline eval-sheet --exam data/reports/alevel_2570_mock.json --n 20 --n-real 5 --tag pilot1 --seed 2570
+#    -> eval/sheets/rating_sheet_pilot1.csv  (ใบให้คะแนน มีตัวโจทย์ git-ignored ห้าม commit)
+#    -> eval/keys/key_pilot1.csv             (เฉลยว่าข้อไหน AI/จริง ห้ามเปิดจนกว่าจะให้คะแนนเสร็จ commit ได้)
+
+# 3) ให้คะแนนใน rating_sheet_pilot1.csv (Excel/Google Sheets) ใส่ rater = owner ทุกแถว
+#    แล้วเก็บเฉพาะ item_id + คอลัมน์คะแนน (ตัดตัวโจทย์ข้อสอบจริงออก เพราะลิขสิทธิ์)
+python -c "import csv; keep=['item_id','rater','answer_correct','clarity','in_syllabus','difficulty_vs_real','distractors','note']; rows=list(csv.DictReader(open('eval/sheets/rating_sheet_pilot1.csv',encoding='utf-8-sig'))); w=csv.DictWriter(open('eval/ratings/pilot1_owner.csv','w',encoding='utf-8',newline=''),fieldnames=keep); w.writeheader(); [w.writerow({k:r.get(k,'') for k in keep}) for r in rows]"
+
+# 4) สรุปผล -> results/quality_report.json (ดู by_source.generated เทียบ by_source.real)
+python -m src.pipeline eval-report
+```
+
+ถ้าไฟล์ที่สร้างมีโจทย์ไม่ถึง 20 ข้อ ให้ใส่ `--exam` หลายไฟล์ได้ ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะ **ไม่นับ** เป็นหลักฐานคุณภาพ (ไม่ blind ไม่มี rubric ไม่รู้ว่าใครให้)
+
+### ชุดเต็ม (เป้าหมายของ Phase 1)
 
 1. **ชุดประเมินคงที่ `eval/`**
    - สร้างโจทย์ 120 ข้อด้วย seed คงที่ กระจายครบ 16 บท × 3 ระดับความยาก
