@@ -157,6 +157,21 @@ def _sync_streamlit_secrets() -> None:
                 os.environ.setdefault(env_var, str(st.secrets[env_var]).strip())
     except Exception:
         pass
+    try:
+        for env_var in ("RATINGS_GITHUB_TOKEN", "RATINGS_GITHUB_REPO", "RATINGS_GITHUB_BRANCH", "RATINGS_GITHUB_PATH"):
+            if env_var in st.secrets and str(st.secrets[env_var]).strip():
+                os.environ.setdefault(env_var, str(st.secrets[env_var]).strip())
+    except Exception:
+        pass
+
+
+@st.cache_resource(show_spinner=False)
+def _restore_ratings_backup_once() -> int:
+    """Pull star ratings saved on GitHub back after a Streamlit Cloud restart (once per process)."""
+    from src.ratings import DEFAULT_RATINGS_PATH
+    from src.ratings_sync import restore_into
+
+    return restore_into(DEFAULT_RATINGS_PATH)
 
 
 def _ollama_enabled() -> bool:
@@ -770,6 +785,7 @@ def main() -> None:
         layout="centered",
     )
     _sync_streamlit_secrets()
+    _restore_ratings_backup_once()
     # Every LLM call in this script run uses only this session's keys (plus the owner's secrets).
     with scoped_api_keys(_session_api_keys(), allow_ollama=_ollama_enabled()):
         _render_app()

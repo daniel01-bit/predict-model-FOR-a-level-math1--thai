@@ -20,7 +20,7 @@
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
 | Size | ~11,700 lines of Python (including tests) |
-| Tests | 63 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard; no test measures question quality |
+| Tests | 69 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard; no test measures question quality |
 | Question quality | **Not measured yet.** The rating tools are ready (`eval/RUBRIC.md`, `eval-sheet`, `eval-report`), but no human ratings have been collected, so no figure exists for how many generated questions are correct, clear, or on-level |
 | Quality pilot | **Planned, not rated yet.** First step: 20 generated questions (+5 real past-exam questions mixed in blind) rated by the author alone ([ROADMAP.md](ROADMAP.md), Phase 1 step 0). Any figure from it will be labeled **"pilot, 1 rater, n=20, 95% CI"**: the CI is wide and one rater gives no Cohen's κ. The 120-item, 2–3-rater study remains the goal. Star ratings from the public Streamlit site are not used as quality evidence |
 | Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
@@ -88,7 +88,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 63 tests
+python -m pytest -q         # 69 tests
 ```
 
 ### Security Note
@@ -116,6 +116,14 @@ Everything is written under `results/` and shown in the app's **DASHBOARD** page
 
 Streamlit Cloud wipes its disk on restart: download the run logs from the dashboard, or run evaluations locally.
 
+**Automatic backup of star ratings (optional).** Set `RATINGS_GITHUB_TOKEN` in the app's Streamlit secrets and every rating is also appended to `user_ratings.jsonl` on the `data` branch (created automatically); when the app restarts it pulls that file back. Without the token nothing changes. Setup:
+
+1. GitHub → Settings → Developer settings → Fine-grained tokens → Generate. Repository access: only this repo (or a separate private repo). Permissions: **Contents: Read and write**. Nothing else.
+2. Streamlit Cloud → the app → Settings → Secrets: `RATINGS_GITHUB_TOKEN = "github_pat_..."`. Optional: `RATINGS_GITHUB_REPO = "owner/name"`, `RATINGS_GITHUB_BRANCH`, `RATINGS_GITHUB_PATH`.
+3. Reboot the app. The DASHBOARD → รีวิวข้อสอบ tab says whether backup is on.
+
+This repo is public, so the `data` branch (stars, a 160-character question preview and any comment) is public too. To keep it private, point `RATINGS_GITHUB_REPO` at a private repo and give the token access to that repo only. Each rating is one commit on `data`; `main` is untouched.
+
 ### Human vs. AI Roles
 
 | Human (author) | AI coding assistant |
@@ -136,6 +144,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 
 | Date | Change |
 | :--- | :--- |
+| 2026-12-04 | Optional automatic backup of star ratings to a GitHub `data` branch (`RATINGS_GITHUB_TOKEN`), restored on app start-up |
 | 2026-12-04 | Pilot rating sheet kept blind: chapter names and MCQ answer keys are shown the same way for AI and real items (real items used to show an English chapter id); `eval-sheet` warns when it finds fewer AI or real questions than asked |
 | 2026-12-02 | Backtest re-run against 3 baselines; exam metadata committed so the backtest runs from a fresh clone; GitHub Actions CI; README contradictions fixed |
 | 2026-12-02 | Result logging (`results/`), DASHBOARD page, frozen 2570 forecast, blind rating tools, fail-closed audit, SymPy worker OS limits; error details shown in the app |
@@ -162,7 +171,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
 | ขนาด | ~11,700 บรรทัด (รวมเทสต์) |
-| เทสต์ | 63 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
+| เทสต์ | 69 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
 | คุณภาพโจทย์ | **ยังไม่เคยวัด** เครื่องมือให้คะแนนพร้อมแล้ว (`eval/RUBRIC.md`) แต่ยังไม่มีคนตรวจ จึงยังไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % |
 | Pilot คุณภาพ | **วางแผนแล้ว ยังไม่ได้ให้คะแนน** ขั้นแรก: โจทย์ AI 20 ข้อ (+ข้อสอบจริง 5 ข้อผสมแบบ blind) ผู้จัดทำตรวจคนเดียว ([ROADMAP.md](ROADMAP.md)) ตัวเลขที่ได้ต้องติดป้าย **"pilot, 1 rater, n=20, 95% CI"** เสมอ เพราะช่วงความเชื่อมั่นกว้างและคนเดียวคำนวณ κ ไม่ได้ เป้าหมายจริงยังเป็นชุด 120 ข้อ ผู้ประเมิน 2–3 คน ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะไม่นับเป็นหลักฐานคุณภาพ |
 | หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และชนะการ "นับความถี่ตรงๆ" แค่นิดเดียว |
@@ -228,11 +237,17 @@ python -m pytest -q
 - ถ้าเพิ่มตัวนับใหม่ในโค้ดด้วย `run_log.bump("ชื่อ")` หรือเพิ่มคอลัมน์ใหม่ใน `experiments.csv` ตัวเลขนั้นจะขึ้นใน dashboard เองโดยไม่ต้องแก้หน้า dashboard
 - **Backtest:** `python -m src.pipeline backtest` ตอนนี้เทียบกับ baseline 3 แบบ (สุ่มเท่ากัน, ออกเหมือนปีที่แล้ว, นับความถี่ตรงๆ) ถ้าเครื่องไหนมี `data/parsed/` ให้รัน `python -m src.pipeline export-metadata` แล้ว commit `data/metadata/` เพื่อให้รัน backtest จาก clone เปล่าได้ (เก็บแค่ปี/บท/ทักษะ ไม่มีตัวโจทย์)
 - บน Streamlit Cloud ไฟล์จะหายเมื่อแอปรีสตาร์ท ให้กดดาวน์โหลด run log จาก dashboard เก็บไว้ หรือรันวัดผลบนเครื่องตัวเอง
+- **สำรองรีวิวดาวอัตโนมัติ (ไม่บังคับ):** ใส่ `RATINGS_GITHUB_TOKEN` ใน Streamlit secrets แล้วทุกรีวิวจะถูกต่อท้ายไฟล์ `user_ratings.jsonl` ในบรานช์ `data` (สร้างให้เอง) และโหลดกลับมาเองเมื่อแอปรีสตาร์ท ถ้าไม่ใส่ token ระบบทำงานเหมือนเดิม วิธีตั้งค่า:
+  1. GitHub → Settings → Developer settings → Fine-grained tokens → Generate ให้สิทธิ์เฉพาะ repo นี้ (หรือ repo private แยก) สิทธิ์ **Contents: Read and write** อย่างเดียว
+  2. Streamlit Cloud → แอป → Settings → Secrets ใส่ `RATINGS_GITHUB_TOKEN = "github_pat_..."` (ถ้าจะเก็บที่อื่นใส่ `RATINGS_GITHUB_REPO = "owner/name"` เพิ่ม)
+  3. กด Reboot app แล้วดูที่ DASHBOARD → แท็บรีวิวข้อสอบ จะขึ้นว่าสำรองอัตโนมัติเปิดอยู่หรือไม่
+  - repo นี้เป็น public บรานช์ `data` (ดาว, ตัวอย่างโจทย์ 160 ตัวอักษร, คอมเมนต์) จึงเป็น public ด้วย ถ้าอยากเก็บเป็นส่วนตัวให้ตั้ง `RATINGS_GITHUB_REPO` เป็น repo private แยก ทุกรีวิวเป็น 1 commit ในบรานช์ `data` ไม่แตะ `main`
 
 ### บันทึกการเปลี่ยนแปลง
 
 | วันที่ | เปลี่ยนอะไร |
 | :--- | :--- |
+| 2026-12-04 | สำรองรีวิวดาวอัตโนมัติไปบรานช์ `data` บน GitHub (ตั้ง `RATINGS_GITHUB_TOKEN`) และโหลดกลับเมื่อแอปเริ่ม |
 | 2026-12-04 | ใบประเมิน pilot blind จริง: ชื่อบทและเฉลยปรนัยแสดงแบบเดียวกันทั้งโจทย์ AI และข้อสอบจริง (เดิมข้อสอบจริงแสดงชื่อบทภาษาอังกฤษ ทำให้รู้ว่าข้อไหนของจริง) และ `eval-sheet` เตือนถ้าได้โจทย์ AI หรือข้อสอบจริงน้อยกว่าที่ขอ |
 | 2026-12-02 | รัน backtest ใหม่เทียบ 3 baseline, commit metadata ให้รัน backtest จาก clone เปล่าได้, เพิ่ม CI บน GitHub, แก้ README ที่ขัดกันเอง |
 | 2026-12-02 | ระบบบันทึกผล (`results/`), หน้า DASHBOARD, ล็อกคำทำนายปี 2570, เครื่องมือให้คะแนนแบบ blind, audit แบบ fail-closed, จำกัดทรัพยากร SymPy worker, แสดงรายละเอียด error ในแอป |

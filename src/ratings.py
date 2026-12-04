@@ -54,6 +54,12 @@ def record_rating(
         with ratings_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
+    if ratings_path == DEFAULT_RATINGS_PATH:
+        # Off unless RATINGS_GITHUB_TOKEN is set; runs in the background so the click stays fast.
+        from src.ratings_sync import push_rating_async
+
+        push_rating_async(entry)
+
     summary = get_rating_summary(ratings_path=ratings_path)
     return {"ok": True, "entry": entry, "summary": summary}
 
