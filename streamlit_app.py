@@ -1306,7 +1306,75 @@ def _render_problem_report(res: dict) -> None:
     nonce = int(st.session_state.setdefault("report_form_nonce", 0))
     flash = st.session_state.pop("report_flash", None)
 
-    with st.expander("🚩 รายงานโจทย์ผิด", expanded=bool(flash)):
+    st.markdown(
+        """
+        <style>
+        /* Pill-rounded "รายงานโจทย์ผิด" expander with soft crimson red glow */
+        div[class*="st-key-report_box_"] {
+          margin: 10px 0 12px 0 !important;
+        }
+        div[class*="st-key-report_box_"] [data-testid="stExpander"] {
+          border: none !important;
+          background: transparent !important;
+        }
+        div[class*="st-key-report_box_"] [data-testid="stExpander"] details {
+          border-radius: 999px !important;
+          background: linear-gradient(135deg, rgba(44, 18, 22, 0.88), rgba(22, 15, 19, 0.92)) !important;
+          border: 1px solid rgba(248, 113, 113, 0.36) !important;
+          box-shadow: 0 0 20px rgba(239, 68, 68, 0.20), 0 4px 14px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+          transition: transform 0.18s ease, border-color 0.2s ease, box-shadow 0.22s ease, background 0.2s ease, border-radius 0.2s ease !important;
+          overflow: hidden !important;
+        }
+        div[class*="st-key-report_box_"] [data-testid="stExpander"] details:not([open]):hover {
+          transform: translateY(-1px) !important;
+          border-color: rgba(248, 113, 113, 0.68) !important;
+          background: linear-gradient(135deg, rgba(60, 20, 27, 0.94), rgba(30, 16, 22, 0.96)) !important;
+          box-shadow: 0 0 28px rgba(239, 68, 68, 0.34), 0 8px 22px rgba(0, 0, 0, 0.44) !important;
+        }
+        div[class*="st-key-report_box_"] [data-testid="stExpander"] details[open] {
+          border-radius: 26px !important;
+          background: rgba(24, 16, 20, 0.94) !important;
+          border: 1px solid rgba(248, 113, 113, 0.44) !important;
+          box-shadow: 0 0 26px rgba(239, 68, 68, 0.20), 0 12px 32px rgba(0, 0, 0, 0.48) !important;
+        }
+        div[class*="st-key-report_box_"] [data-testid="stExpander"] summary {
+          border-radius: 999px !important;
+          padding: 11px 22px !important;
+          color: #fecaca !important;
+          font-weight: 500 !important;
+          letter-spacing: 0.01em !important;
+        }
+        div[class*="st-key-report_box_"] [data-testid="stExpander"] summary p {
+          color: #fecaca !important;
+          font-size: 14px !important;
+          font-weight: 500 !important;
+        }
+        div[class*="st-key-report_box_"] [data-testid="stExpander"] summary svg {
+          color: #f87171 !important;
+        }
+        div[class*="st-key-report_box_"] [data-testid="stFormSubmitButton"] button {
+          border-radius: 999px !important;
+          background: rgba(239, 68, 68, 0.22) !important;
+          border: 1px solid rgba(248, 113, 113, 0.52) !important;
+          color: #fee2e2 !important;
+          padding: 8px 24px !important;
+          font-weight: 500 !important;
+          box-shadow: 0 0 16px rgba(239, 68, 68, 0.18) !important;
+          transition: all 0.18s ease !important;
+        }
+        div[class*="st-key-report_box_"] [data-testid="stFormSubmitButton"] button:hover {
+          background: rgba(239, 68, 68, 0.34) !important;
+          border-color: rgba(252, 165, 165, 0.80) !important;
+          box-shadow: 0 0 24px rgba(239, 68, 68, 0.34) !important;
+          transform: translateY(-1px) !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    with st.container(key=f"report_box_{safe_job}"):
+      with st.expander("🚩 รายงานโจทย์ผิด", expanded=bool(flash)):
         if flash:
             (st.success if flash[0] == "ok" else st.info)(flash[1])
         st.caption(
@@ -1370,72 +1438,145 @@ def _render_problem_report(res: dict) -> None:
             st.rerun()
 
 
+_STAR_MEANING_TH = {
+    1: "ต้องปรับปรุง",
+    2: "พอใช้",
+    3: "ดี",
+    4: "ดีมาก",
+    5: "ยอดเยี่ยมมาก",
+}
+
+
 def _render_optional_rating_bar(res: dict, label: str = "ให้คะแนนชุดนี้") -> None:
-    """Compact optional 1-5 borderless outline/filled star rating strip colored by difficulty level."""
+    """Centered, pro-styled optional 1-5 borderless star rating card colored by difficulty level."""
     job_key = str(res.get("job_id") or res.get("stamp") or "exam")
     safe_job = re.sub(r"[^a-zA-Z0-9_]+", "_", job_key)
     diff_lv = int(res.get("difficulty_level") or st.session_state.get("difficulty_level") or 1)
     lv_theme = LEVEL_THEMES.get(diff_lv, LEVEL_THEMES[1])
     star_color = lv_theme["bright"]
+    star_accent = lv_theme["accent"]
     star_glow = lv_theme["aura"]
+    star_tint = lv_theme["aura_mid"]
 
     rated_map = st.session_state.setdefault("rated_jobs", {})
     chosen = int(rated_map.get(job_key, 0))
     summary = get_rating_summary()
 
-    avg_badge = (
-        f' • เฉลี่ย <span style="color:{star_color};">★</span> {summary["average"]:.1f} ({summary["count"]} รีวิว)'
+    avg_pill = (
+        f'<span class="rc-avg-pill"><span class="rc-avg-star">★</span> {summary["average"]:.1f} · {summary["count"]} รีวิว</span>'
         if summary.get("count", 0) > 0
         else ""
     )
-    status_html = (
-        f'ขอบคุณ! บันทึก {chosen}/5 <span style="color:{star_color};">★</span> แล้ว{avg_badge}'
+    footer_html = (
+        f'<div class="rc-foot rc-foot-done">✓ บันทึกแล้ว {chosen}/5 ★ · {_STAR_MEANING_TH.get(chosen, "")}</div>'
         if chosen
-        else f"{html.escape(label)} (ไม่บังคับ){avg_badge}"
+        else '<div class="rc-foot">แตะดาวเพื่อให้คะแนนคุณภาพโจทย์</div>'
     )
 
     st.markdown(
         f"""
         <style>
+        div[class*="st-key-rating_card_"] {{
+          background: radial-gradient(circle at 50% 0%, {star_tint}, rgba(19, 20, 26, 0.92) 74%) !important;
+          border: 1px solid rgba(255, 255, 255, 0.09) !important;
+          border-radius: 28px !important;
+          padding: 18px 20px 14px 20px !important;
+          margin: 14px 0 12px 0 !important;
+          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+        }}
+        .rc-head {{
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: center;
+          gap: 8px 10px;
+          text-align: center;
+          padding: 2px 0 6px 0;
+          line-height: 1.65;
+        }}
+        .rc-title {{
+          font-size: 14px;
+          font-weight: 500;
+          color: #e5e7eb;
+          letter-spacing: 0.01em;
+        }}
+        .rc-opt {{
+          font-size: 12px;
+          color: #6b7280;
+          font-weight: 400;
+          margin-left: 4px;
+        }}
+        .rc-avg-pill {{
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          font-family: 'JetBrains Mono', 'Noto Sans Thai', monospace;
+          font-size: 11.5px;
+          color: #d1d5db;
+          background: rgba(255, 255, 255, 0.045);
+          border: 1px solid {star_accent}4d;
+          border-radius: 999px;
+          padding: 2px 11px;
+          line-height: 1.5;
+        }}
+        .rc-avg-star {{
+          color: {star_color};
+          font-size: 12.5px;
+        }}
+        .rc-foot {{
+          text-align: center;
+          font-size: 12px;
+          color: #6b7280;
+          line-height: 1.6;
+          margin-top: 2px;
+        }}
+        .rc-foot-done {{
+          color: {star_color};
+          font-weight: 500;
+        }}
+        div[class*="st-key-rate_star_"] {{
+          display: flex !important;
+          justify-content: center !important;
+          align-items: center !important;
+        }}
         div[class*="st-key-rate_star_"] button {{
           background: transparent !important;
           border: none !important;
           box-shadow: none !important;
-          padding: 0 !important;
+          padding: 2px 4px !important;
           min-height: 0 !important;
           height: auto !important;
           width: auto !important;
-          line-height: 1 !important;
-          transition: transform 0.14s ease, color 0.14s ease, text-shadow 0.14s ease !important;
+          line-height: 1.1 !important;
+          transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), color 0.15s ease, text-shadow 0.16s ease !important;
         }}
         div[class*="st-key-rate_star_"] button p {{
-          font-size: 28px !important;
-          line-height: 1 !important;
+          font-size: 32px !important;
+          line-height: 1.15 !important;
           margin: 0 !important;
         }}
         div[class*="st-key-rate_star_off_"] button,
         div[class*="st-key-rate_star_off_"] button p {{
-          color: rgba(255, 255, 255, 0.34) !important;
+          color: rgba(255, 255, 255, 0.30) !important;
         }}
         div[class*="st-key-rate_star_on_"] button,
         div[class*="st-key-rate_star_on_"] button p {{
           color: {star_color} !important;
-          text-shadow: 0 0 12px {star_glow} !important;
+          text-shadow: 0 0 14px {star_glow}, 0 0 4px {star_accent}99 !important;
         }}
         div[class*="st-key-rate_star_"] button:hover,
         div[class*="st-key-rate_star_"] button:hover p {{
           background: transparent !important;
           border: none !important;
           color: {star_color} !important;
-          text-shadow: 0 0 12px {star_glow} !important;
-          transform: scale(1.16) !important;
+          text-shadow: 0 0 18px {star_glow}, 0 0 6px {star_accent}aa !important;
+          transform: scale(1.20) !important;
         }}
         div[class*="st-key-rate_star_"] button:focus {{
           box-shadow: none !important;
           outline: none !important;
         }}
         </style>
-        <div style="font-size:13px; color:#9ca3af; margin:8px 0 4px 0;">{status_html}</div>
         """,
         unsafe_allow_html=True,
     )
@@ -1454,26 +1595,35 @@ def _render_optional_rating_bar(res: dict, label: str = "ให้คะแน�
         item_label = f"{mode_title} ({len(items)} ข้อ) • Level {diff_lv}" + (f" • {stamp_val}" if stamp_val else "")
         stem_preview = ""
 
-    cols = st.columns([0.52, 0.52, 0.52, 0.52, 0.52, 7.4], gap="small")
-    for star in range(1, 6):
-        is_on = star <= chosen
-        glyph = "★" if is_on else "☆"
-        state_tag = "on" if is_on else "off"
-        with cols[star - 1]:
-            if st.button(glyph, key=f"rate_star_{state_tag}_{star}_{safe_job}"):
-                record_rating(
-                    stars=star,
-                    mode=mode_val,
-                    difficulty_level=diff_lv,
-                    job_id=job_key,
-                    provider=str(st.session_state.get("provider") or ""),
-                    model=str(st.session_state.get("model") or ""),
-                    question_count=len(items),
-                    item_label=item_label,
-                    stem_preview=stem_preview,
-                )
-                rated_map[job_key] = star
-                st.rerun()
+    with st.container(key=f"rating_card_{safe_job}"):
+        st.markdown(
+            f'<div class="rc-head">'
+            f'<span class="rc-title">{html.escape(label)}<span class="rc-opt">(ไม่บังคับ)</span></span>'
+            f'{avg_pill}'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+        cols = st.columns([2.2, 0.85, 0.85, 0.85, 0.85, 0.85, 2.2], gap="small")
+        for star in range(1, 6):
+            is_on = star <= chosen
+            glyph = "★" if is_on else "☆"
+            state_tag = "on" if is_on else "off"
+            with cols[star]:
+                if st.button(glyph, key=f"rate_star_{state_tag}_{star}_{safe_job}"):
+                    record_rating(
+                        stars=star,
+                        mode=mode_val,
+                        difficulty_level=diff_lv,
+                        job_id=job_key,
+                        provider=str(st.session_state.get("provider") or ""),
+                        model=str(st.session_state.get("model") or ""),
+                        question_count=len(items),
+                        item_label=item_label,
+                        stem_preview=stem_preview,
+                    )
+                    rated_map[job_key] = star
+                    st.rerun()
+        st.markdown(footer_html, unsafe_allow_html=True)
 
 
 if __name__ == "__main__":
