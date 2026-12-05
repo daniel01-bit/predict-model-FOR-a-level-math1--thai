@@ -413,6 +413,86 @@ def _tab_reviews() -> None:
                 st.rerun()
 
 
+def _admin_password() -> str:
+    import os
+
+    return (os.getenv("DASHBOARD_ADMIN_PASSWORD") or "").strip()
+
+
+def _tab_problem_reports() -> None:
+    """Public part shows counts only. Comment text needs the owner password (per-session unlock)."""
+    import hmac
+
+    from src.problem_reports import load_reports, summarize_reports
+    from src.ratings_sync import REPORTS, is_enabled
+
+    rows = load_reports()
+    summary = summarize_reports(rows)
+    st.markdown("**รายงานโจทย์ผิดจากผู้ใช้**")
+    st.caption(
+        "ใช้หาว่าบทไหนมีปัญหาบ่อย ไม่ใช่ตัววัดอัตราโจทย์ผิด (คนที่กดรายงานเลือกตัวเอง) "
+        "ตัวเลขคุณภาพก่อน/หลังต้องมาจากการให้คะแนนแบบ blind ในแท็บคุณภาพโจทย์"
+    )
+    if not rows:
+        st.info("ยังไม่มีรายงาน ผู้ใช้กด \"🚩 รายงานโจทย์ผิด\" ใต้ข้อสอบเพื่อส่งได้")
+    else:
+        c1, c2 = st.columns(2)
+        c1.metric("รายงานทั้งหมด", summary["count"])
+        top = next(iter(summary["by_chapter"].items()), ("—", 0))
+        c2.metric("บทที่ถูกรายงานมากสุด", f"{top[0]} ({top[1]})")
+        a, b = st.columns(2)
+        with a:
+            st.markdown("ตามบท")
+            st.bar_chart(pd.Series(summary["by_chapter"], name="รายงาน"), horizontal=True)
+        with b:
+            st.markdown("ตามประเภทปัญหา")
+            st.bar_chart(pd.Series(summary["by_category"], name="รายงาน"), horizontal=True)
+        pivot = pd.DataFrame(summary["by_chapter_category"])
+        if not pivot.empty:
+            table = pivot.pivot_table(index="chapter", columns="category", values="count", fill_value=0, aggfunc="sum")
+            st.dataframe(table, use_container_width=True)
+
+    st.markdown("---")
+    if is_enabled(REPORTS):
+        st.caption(
+            "สำรองอัตโนมัติ: เปิดอยู่ คอมเมนต์จะถูกส่งขึ้น GitHub เฉพาะเมื่อ repo ปลายทางเป็น private "
+            "(ตั้ง `REPORTS_GITHUB_REPO`) ถ้าเป็น public จะส่งเฉพาะข้อมูลข้อที่รายงาน ไม่ส่งข้อความ"
+        )
+    else:
+        st.caption("สำรองอัตโนมัติ: ปิดอยู่ รายงานจะหายเมื่อแอปบน Streamlit Cloud รีสตาร์ท")
+
+    password = _admin_password()
+    if not password:
+        st.caption("ข้อความคอมเมนต์ไม่แสดงบนหน้านี้ (ยังไม่ได้ตั้ง `DASHBOARD_ADMIN_PASSWORD` ใน Secrets)")
+        return
+    if not st.session_state.get("dash_admin_ok"):
+        with st.form("dash_admin_form", clear_on_submit=True, border=False):
+            typed = st.text_input("รหัสเจ้าของ (เพื่อดูข้อความคอมเมนต์)", type="password")
+            ok = st.form_submit_button("ปลดล็อก")
+        if ok:
+            if hmac.compare_digest(typed.encode("utf-8"), password.encode("utf-8")):
+                st.session_state.dash_admin_ok = True
+                st.rerun()
+            else:
+                st.error("รหัสไม่ถูกต้อง")
+        return
+
+    if st.button("ล็อกคอมเมนต์", key="dash_admin_lock"):
+        st.session_state.pop("dash_admin_ok", None)
+        st.rerun()
+    if rows:
+        cols = ["timestamp", "chapter_th", "sub_skill_id", "slot_number", "mode", "difficulty_level", "category", "comment", "stem_preview", "model", "job_id"]
+        df = pd.DataFrame(rows)
+        df = df[[c for c in cols if c in df.columns]].sort_values("timestamp", ascending=False)
+        st.dataframe(df, use_container_width=True, hide_index=True)
+        st.download_button(
+            "ดาวน์โหลดรายงาน (CSV)",
+            data=df.to_csv(index=False).encode("utf-8-sig"),
+            file_name="problem_reports.csv",
+            mime="text/csv",
+        )
+
+
 def render_dashboard() -> None:
     st.markdown("## Dashboard ผลที่บันทึกไว้")
     uploads = st.session_state.get("dash_run_uploads") or []
@@ -420,8 +500,8 @@ def render_dashboard() -> None:
     quality = rs.load_quality_report()
     backtest = rs.load_backtest()
 
-    t0, t1, t2, t_rev, t3, t4 = st.tabs(
-        ["ภาพรวม", "การสร้างโจทย์", "คุณภาพโจทย์", "รีวิวข้อสอบ", "ทำนาย vs จริง", "สมุดการทดลอง"]
+    t0, t1, t2, t_rev, t_rep, t3, t4 = st.tabs(
+        ["ภาพรวม", "การสร้างโจทย์", "คุณภาพโจทย์", "รีวิวข้อสอบ", "รายงานโจทย์ผิด", "ทำนาย vs จริง", "สมุดการทดลอง"]
     )
     with t0:
         _tab_overview(runs, items, quality, backtest)
@@ -449,6 +529,8 @@ def render_dashboard() -> None:
         _tab_quality(quality)
     with t_rev:
         _tab_reviews()
+    with t_rep:
+        _tab_problem_reports()
     with t3:
         _tab_forecast(backtest)
     with t4:

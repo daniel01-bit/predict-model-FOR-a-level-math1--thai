@@ -158,7 +158,8 @@ def _sync_streamlit_secrets() -> None:
     except Exception:
         pass
     try:
-        for env_var in ("RATINGS_GITHUB_TOKEN", "RATINGS_GITHUB_REPO", "RATINGS_GITHUB_BRANCH", "RATINGS_GITHUB_PATH"):
+        backup_vars = [f"{kind}_GITHUB_{name}" for kind in ("RATINGS", "REPORTS") for name in ("TOKEN", "REPO", "BRANCH", "PATH")]
+        for env_var in (*backup_vars, "DASHBOARD_ADMIN_PASSWORD"):
             if env_var in st.secrets and str(st.secrets[env_var]).strip():
                 os.environ.setdefault(env_var, str(st.secrets[env_var]).strip())
     except Exception:
@@ -167,11 +168,14 @@ def _sync_streamlit_secrets() -> None:
 
 @st.cache_resource(show_spinner=False)
 def _restore_ratings_backup_once() -> int:
-    """Pull star ratings saved on GitHub back after a Streamlit Cloud restart (once per process)."""
+    """Pull star ratings and problem reports saved on GitHub back after a restart (once per process)."""
+    from src.problem_reports import DEFAULT_REPORTS_PATH
     from src.ratings import DEFAULT_RATINGS_PATH
-    from src.ratings_sync import restore_into
+    from src.ratings_sync import REPORTS, restore_into
 
-    return restore_into(DEFAULT_RATINGS_PATH)
+    added = restore_into(DEFAULT_RATINGS_PATH)
+    added += restore_into(DEFAULT_REPORTS_PATH, kind=REPORTS, id_field="report_id")
+    return added
 
 
 def _ollama_enabled() -> bool:
@@ -1205,6 +1209,7 @@ def _render_app() -> None:
             st.markdown(f"**วิธีทำ:** {_auto_wrap_bare_latex(q.get('solution_steps_th', '-'))}")
             st.caption(f"จุดหลอกที่ต้องระวัง: {q.get('key_trap', '-')} (SymPy verified: {q.get('sympy_computed_answer')})")
         _render_optional_rating_bar(res, label="ให้คะแนนข้อนี้")
+        _render_problem_report(res)
         return
 
     # MINI-TEST / MOCK-TEST Result Panel
@@ -1257,11 +1262,100 @@ def _render_app() -> None:
             components.html(res["solutions_html"], height=680, scrolling=True)
 
     _render_optional_rating_bar(res, label="ให้คะแนนชุดนี้")
+    _render_problem_report(res)
 
     if st.button("สร้างข้อสอบชุดใหม่", use_container_width=True):
         st.session_state.view = "home"
         st.session_state.difficulty_level = 1
         st.rerun()
+
+
+_MAX_REPORTS_PER_SESSION = 30
+
+
+def _render_problem_report(res: dict) -> None:
+    """"รายงานโจทย์ผิด": pick the item, a category and an optional comment. Stored anonymously.
+
+    Everything typed lives only in this browser session's widget state and the form clears on
+    submit, so nothing a student typed is shown to anyone else or kept in shared memory.
+    """
+    from src.problem_reports import CATEGORIES, COMMENT_MAX, record_report
+
+    items = res.get("items") or []
+    if not items:
+        return
+    job_key = str(res.get("job_id") or res.get("stamp") or "exam")
+    safe_job = re.sub(r"[^a-zA-Z0-9_]+", "_", job_key)
+    mode_val = str(res.get("mode") or "mock_test")
+    diff_lv = int(res.get("difficulty_level") or st.session_state.get("difficulty_level") or 1)
+    sent: dict = st.session_state.setdefault("reported_items", {})
+    # A new nonce after each submit gives the form fresh widgets, so the old text is dropped
+    # from session state instead of lingering on screen.
+    nonce = int(st.session_state.setdefault("report_form_nonce", 0))
+    flash = st.session_state.pop("report_flash", None)
+
+    with st.expander("🚩 รายงานโจทย์ผิด", expanded=bool(flash)):
+        if flash:
+            (st.success if flash[0] == "ok" else st.info)(flash[1])
+        st.caption(
+            "เจอโจทย์หรือเฉลยผิด บอกเราได้ ระบบไม่เก็บชื่อ อีเมล หรือข้อมูลที่ระบุตัวตน "
+            "กรุณาอย่าพิมพ์ข้อมูลส่วนตัว (ชื่อ เบอร์โทร ไลน์ โรงเรียน) ลงในช่องรายละเอียด"
+        )
+        if len(sent) >= _MAX_REPORTS_PER_SESSION:
+            st.info("ขอบคุณที่ช่วยรายงาน รอบนี้ส่งครบจำนวนสูงสุดแล้ว")
+            return
+        fkey = f"{safe_job}_{nonce}"
+        with st.form(key=f"report_form_{fkey}", clear_on_submit=True, border=False):
+            if mode_val == "question" or len(items) == 1:
+                idx = 0
+            else:
+                labels = [
+                    f"ข้อ {q.get('slot_number', i + 1)} • {q.get('chapter_th') or q.get('chapter_id') or ''}"
+                    for i, q in enumerate(items)
+                ]
+                idx = st.selectbox(
+                    "ข้อที่มีปัญหา", range(len(items)), format_func=lambda i: labels[i], key=f"report_item_{fkey}"
+                )
+            category = st.selectbox("ปัญหาที่พบ", CATEGORIES, key=f"report_cat_{fkey}")
+            comment = st.text_area(
+                "ผิดตรงไหน (ไม่บังคับ)",
+                max_chars=COMMENT_MAX,
+                placeholder="เช่น บรรทัดที่ 3 ของวิธีทำ คูณ 2 หายไป คำตอบที่ถูกควรเป็น 12",
+                key=f"report_comment_{fkey}",
+            )
+            submitted = st.form_submit_button("ส่งรายงาน")
+
+        if submitted:
+            q = items[int(idx)]
+            slot = q.get("slot_number", int(idx) + 1)
+            item_key = f"{job_key}#{slot}#{category}"
+            if item_key in sent:
+                st.session_state.report_flash = ("info", "รายงานข้อนี้ในหัวข้อนี้ไปแล้ว ขอบคุณครับ")
+                st.session_state.report_form_nonce = nonce + 1
+                st.rerun()
+            try:
+                record_report(
+                    category=category,
+                    comment=comment,
+                    mode=mode_val,
+                    difficulty_level=diff_lv,
+                    job_id=job_key,
+                    slot_number=slot,
+                    chapter_id=str(q.get("chapter_id") or ""),
+                    chapter_th=str(q.get("chapter_th") or ""),
+                    sub_skill_id=str(q.get("sub_skill_id") or ""),
+                    question_format=str(q.get("question_format") or ""),
+                    stem_preview=str(q.get("stem_latex") or ""),
+                    provider=str(st.session_state.get("provider") or ""),
+                    model=str(st.session_state.get("model") or ""),
+                )
+            except Exception:
+                st.error("บันทึกรายงานไม่สำเร็จ ลองใหม่อีกครั้ง")
+                return
+            sent[item_key] = True
+            st.session_state.report_flash = ("ok", f"ส่งรายงานข้อ {slot} แล้ว ขอบคุณที่ช่วยให้โจทย์ดีขึ้น")
+            st.session_state.report_form_nonce = nonce + 1
+            st.rerun()
 
 
 def _render_optional_rating_bar(res: dict, label: str = "ให้คะแนนชุดนี้") -> None:
