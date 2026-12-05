@@ -19,8 +19,8 @@
 | Area | Status |
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
-| Size | ~11,700 lines of Python (including tests) |
-| Tests | 69 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard; no test measures question quality |
+| Size | ~13,600 lines of Python (including tests) |
+| Tests | 87 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports; no test measures question quality |
 | Question quality | **Not measured yet.** The rating tools are ready (`eval/RUBRIC.md`, `eval-sheet`, `eval-report`), but no human ratings have been collected, so no figure exists for how many generated questions are correct, clear, or on-level |
 | Quality pilot | **Planned, not rated yet.** First step: 20 generated questions (+5 real past-exam questions mixed in blind) rated by the author alone ([ROADMAP.md](ROADMAP.md), Phase 1 step 0). Any figure from it will be labeled **"pilot, 1 rater, n=20, 95% CI"**: the CI is wide and one rater gives no Cohen's κ. The 120-item, 2–3-rater study remains the goal. Star ratings from the public Streamlit site are not used as quality evidence |
 | Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
@@ -88,7 +88,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 69 tests
+python -m pytest -q         # 87 tests
 ```
 
 ### Security Note
@@ -124,6 +124,15 @@ Streamlit Cloud wipes its disk on restart: download the run logs from the dashbo
 
 This repo is public, so the `data` branch (stars, a 160-character question preview and any comment) is public too. To keep it private, point `RATINGS_GITHUB_REPO` at a private repo and give the token access to that repo only. Each rating is one commit on `data`; `main` is untouched.
 
+**Report a wrong question (รายงานโจทย์ผิด).** Under every result (single question, Mini-Test, Mock-Test) there is a "🚩 รายงานโจทย์ผิด" box: pick the item, a problem type (wrong key, ambiguous, bad choices, wrong working, off-syllabus or wrong level, broken LaTeX, other) and an optional comment of up to 500 characters. Users are mostly minors, so reports are anonymous by design:
+
+- Stored: the question's mode, slot, chapter, sub-skill, format, first 160 characters of the stem, job id, model, the category and the comment. Not stored: name, e-mail, session id, IP, API keys. The time is rounded to the hour.
+- E-mail addresses, phone numbers, Thai ID numbers, links, LINE/IG ids and @handles are removed from the comment before it is saved.
+- The form keeps its text only in that visitor's session and gets fresh, empty fields after each submit; one report per item and problem type per session, at most 30 per session.
+- DASHBOARD → รายงานโจทย์ผิด shows counts by chapter and problem type to everyone. Comment text appears only after entering `DASHBOARD_ADMIN_PASSWORD` (a Streamlit secret; if unset, comments are never shown in the app). The unlock lasts for that browser session only.
+- Backup uses the same token as the ratings and goes to `problem_reports.jsonl` on the `data` branch. Comments are pushed **only to a repo GitHub reports as private**: set `REPORTS_GITHUB_REPO = "owner/private-repo"` (and give the token access to it, or set a separate `REPORTS_GITHUB_TOKEN`). With a public repo the report is backed up without its comment. `data/reports/problem_reports.jsonl` is git-ignored.
+- Use reports to find which chapters need work. Do not compute a before/after error rate from them: who reports is self-selected. Quality numbers come from the blind rating in `eval/`.
+
 ### Human vs. AI Roles
 
 | Human (author) | AI coding assistant |
@@ -144,6 +153,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 
 | Date | Change |
 | :--- | :--- |
+| 2026-12-05 | "Report a wrong question" box under every result: anonymous, comment scrubbed of contact details, counts public on the dashboard, comment text only behind `DASHBOARD_ADMIN_PASSWORD`, backed up to GitHub (comments only to a private repo) |
 | 2026-12-04 | Optional automatic backup of star ratings to a GitHub `data` branch (`RATINGS_GITHUB_TOKEN`), restored on app start-up |
 | 2026-12-04 | Pilot rating sheet kept blind: chapter names and MCQ answer keys are shown the same way for AI and real items (real items used to show an English chapter id); `eval-sheet` warns when it finds fewer AI or real questions than asked |
 | 2026-12-02 | Backtest re-run against 3 baselines; exam metadata committed so the backtest runs from a fresh clone; GitHub Actions CI; README contradictions fixed |
@@ -170,8 +180,8 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 | ด้าน | สถานะ |
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
-| ขนาด | ~11,700 บรรทัด (รวมเทสต์) |
-| เทสต์ | 69 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
+| ขนาด | ~13,600 บรรทัด (รวมเทสต์) |
+| เทสต์ | 87 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
 | คุณภาพโจทย์ | **ยังไม่เคยวัด** เครื่องมือให้คะแนนพร้อมแล้ว (`eval/RUBRIC.md`) แต่ยังไม่มีคนตรวจ จึงยังไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % |
 | Pilot คุณภาพ | **วางแผนแล้ว ยังไม่ได้ให้คะแนน** ขั้นแรก: โจทย์ AI 20 ข้อ (+ข้อสอบจริง 5 ข้อผสมแบบ blind) ผู้จัดทำตรวจคนเดียว ([ROADMAP.md](ROADMAP.md)) ตัวเลขที่ได้ต้องติดป้าย **"pilot, 1 rater, n=20, 95% CI"** เสมอ เพราะช่วงความเชื่อมั่นกว้างและคนเดียวคำนวณ κ ไม่ได้ เป้าหมายจริงยังเป็นชุด 120 ข้อ ผู้ประเมิน 2–3 คน ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะไม่นับเป็นหลักฐานคุณภาพ |
 | หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และชนะการ "นับความถี่ตรงๆ" แค่นิดเดียว |
@@ -242,11 +252,19 @@ python -m pytest -q
   2. Streamlit Cloud → แอป → Settings → Secrets ใส่ `RATINGS_GITHUB_TOKEN = "github_pat_..."` (ถ้าจะเก็บที่อื่นใส่ `RATINGS_GITHUB_REPO = "owner/name"` เพิ่ม)
   3. กด Reboot app แล้วดูที่ DASHBOARD → แท็บรีวิวข้อสอบ จะขึ้นว่าสำรองอัตโนมัติเปิดอยู่หรือไม่
   - repo นี้เป็น public บรานช์ `data` (ดาว, ตัวอย่างโจทย์ 160 ตัวอักษร, คอมเมนต์) จึงเป็น public ด้วย ถ้าอยากเก็บเป็นส่วนตัวให้ตั้ง `RATINGS_GITHUB_REPO` เป็น repo private แยก ทุกรีวิวเป็น 1 commit ในบรานช์ `data` ไม่แตะ `main`
+- **รายงานโจทย์ผิด:** ใต้ผลทุกแบบ (ข้อเดี่ยว, Mini-Test, Mock-Test) มีกล่อง "🚩 รายงานโจทย์ผิด" ให้เลือกข้อ เลือกประเภทปัญหา (เฉลยผิด, โจทย์กำกวม, ตัวเลือกผิด, วิธีทำผิด, นอกหลักสูตร/ระดับไม่ตรง, LaTeX เพี้ยน, อื่น ๆ) และพิมพ์รายละเอียดได้ไม่เกิน 500 ตัวอักษร ผู้ใช้ส่วนใหญ่เป็นผู้เยาว์ จึงออกแบบให้ไม่ระบุตัวตน:
+  - เก็บ: โหมด, ข้อที่, บท, ทักษะย่อย, รูปแบบ, ต้นโจทย์ 160 ตัวอักษร, job id, โมเดล, ประเภทปัญหา, คอมเมนต์ ไม่เก็บ: ชื่อ อีเมล session id IP และ API key เวลาปัดเป็นรายชั่วโมง
+  - ลบอีเมล เบอร์โทร เลขบัตรประชาชน ลิงก์ ไลน์/ไอจี และ @ชื่อผู้ใช้ ออกจากคอมเมนต์ก่อนบันทึก
+  - ข้อความในฟอร์มอยู่แค่ใน session ของคนนั้น และฟอร์มเปลี่ยนเป็นช่องว่างใหม่ทุกครั้งที่ส่ง ส่งได้ 1 ครั้งต่อข้อต่อประเภทปัญหา และไม่เกิน 30 ครั้งต่อ session
+  - DASHBOARD → แท็บรายงานโจทย์ผิด แสดงจำนวนตามบทและประเภทให้ทุกคนดู ส่วนข้อความคอมเมนต์จะเห็นได้หลังใส่รหัส `DASHBOARD_ADMIN_PASSWORD` (ตั้งใน Streamlit Secrets ถ้าไม่ตั้งจะไม่แสดงคอมเมนต์ในแอปเลย) ปลดล็อกได้เฉพาะ browser session นั้น
+  - สำรองด้วย token เดียวกับรีวิวดาว ไปที่ไฟล์ `problem_reports.jsonl` ในบรานช์ `data` คอมเมนต์จะถูกส่ง **เฉพาะ repo ที่ GitHub ยืนยันว่าเป็น private** ให้ตั้ง `REPORTS_GITHUB_REPO = "owner/private-repo"` (และให้ token เข้าถึง repo นั้น หรือตั้ง `REPORTS_GITHUB_TOKEN` แยก) ถ้าเป็น repo public จะสำรองรายงานโดยไม่มีคอมเมนต์ ไฟล์ `data/reports/problem_reports.jsonl` ถูก git-ignore
+  - ใช้รายงานเพื่อหาว่าบทไหนมีปัญหา ห้ามคิดอัตราโจทย์ผิดก่อน/หลังจากรายงาน เพราะคนที่กดรายงานเลือกตัวเอง ตัวเลขคุณภาพต้องมาจากการให้คะแนนแบบ blind ใน `eval/`
 
 ### บันทึกการเปลี่ยนแปลง
 
 | วันที่ | เปลี่ยนอะไร |
 | :--- | :--- |
+| 2026-12-05 | กล่อง "รายงานโจทย์ผิด" ใต้ผลทุกแบบ: ไม่ระบุตัวตน ลบข้อมูลติดต่อออกจากคอมเมนต์ Dashboard แสดงแค่จำนวน คอมเมนต์ดูได้เมื่อใส่ `DASHBOARD_ADMIN_PASSWORD` สำรองขึ้น GitHub (คอมเมนต์ไปเฉพาะ repo private) |
 | 2026-12-04 | สำรองรีวิวดาวอัตโนมัติไปบรานช์ `data` บน GitHub (ตั้ง `RATINGS_GITHUB_TOKEN`) และโหลดกลับเมื่อแอปเริ่ม |
 | 2026-12-04 | ใบประเมิน pilot blind จริง: ชื่อบทและเฉลยปรนัยแสดงแบบเดียวกันทั้งโจทย์ AI และข้อสอบจริง (เดิมข้อสอบจริงแสดงชื่อบทภาษาอังกฤษ ทำให้รู้ว่าข้อไหนของจริง) และ `eval-sheet` เตือนถ้าได้โจทย์ AI หรือข้อสอบจริงน้อยกว่าที่ขอ |
 | 2026-12-02 | รัน backtest ใหม่เทียบ 3 baseline, commit metadata ให้รัน backtest จาก clone เปล่าได้, เพิ่ม CI บน GitHub, แก้ README ที่ขัดกันเอง |

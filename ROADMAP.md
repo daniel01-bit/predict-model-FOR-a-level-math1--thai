@@ -27,6 +27,7 @@
 | Phase 4 ข้อ 1: baseline "ออกเหมือนปีที่แล้ว" และ "นับความถี่ตรงๆ" | ✅ รันแล้ว: model_c ชนะ "นับความถี่ตรงๆ" 4/4 ปี แต่ห่างแค่ 0.009 Brier (ดูตารางใน README) |
 | Phase 4 ข้อ 5: metadata สำหรับรัน backtest จาก clone เปล่า | ✅ commit `data/metadata/exam_metadata.jsonl` แล้ว (892 ข้อ ไม่มีตัวโจทย์) |
 | จำกัด RAM/CPU/ไฟล์ของ SymPy worker | ✅ เสร็จ (ยังไม่ใช่ Docker) |
+| ปุ่ม "รายงานโจทย์ผิด" (ไม่ระบุตัวตน, ใช้หาบทที่มีปัญหา ไม่ใช้วัดอัตราโจทย์ผิด) | ✅ เสร็จ 2026-12-05 |
 | Phase 2 (แยก writer/solver/auditor), Phase 4 ข้อ 2–4, Phase 5 | ⏳ ยังไม่เริ่ม |
 
 ---

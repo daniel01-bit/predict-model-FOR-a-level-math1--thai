@@ -13,6 +13,18 @@ Settings (all optional except the token):
 - ``RATINGS_GITHUB_BRANCH`` default ``data`` (created from the default branch if missing)
 - ``RATINGS_GITHUB_PATH``   default ``user_ratings.jsonl``
 
+Problem reports ("รายงานโจทย์ผิด", see ``src/problem_reports.py``) use the same mechanism with
+their own settings, each falling back to the ratings one:
+
+- ``REPORTS_GITHUB_TOKEN``  (falls back to ``RATINGS_GITHUB_TOKEN``)
+- ``REPORTS_GITHUB_REPO``   (falls back to ``RATINGS_GITHUB_REPO``) — point this at a PRIVATE repo
+- ``REPORTS_GITHUB_BRANCH`` (falls back to ``RATINGS_GITHUB_BRANCH``, then ``data``)
+- ``REPORTS_GITHUB_PATH``   default ``problem_reports.jsonl``
+
+Report comments are free text written by students (minors), so they are only pushed to a
+repository that the GitHub API says is private. Pushing to a public repo keeps everything except
+the comment, which then stays only on the app's local disk.
+
 Without a token every function here is a no-op, so local runs and tests are unaffected.
 Network errors never reach the user: a failed push is logged and the local file keeps the row.
 """
@@ -30,22 +42,35 @@ import requests
 DEFAULT_REPO = "daniel01-bit/predict-model-FOR-a-level-math1--thai"
 API = "https://api.github.com"
 _PUSH_LOCK = threading.Lock()
+_PRIVATE_CACHE: dict[str, bool] = {}
+
+RATINGS = "RATINGS"
+REPORTS = "REPORTS"
+_DEFAULT_PATHS = {RATINGS: "user_ratings.jsonl", REPORTS: "problem_reports.jsonl"}
 
 
-def _settings() -> dict | None:
-    token = (os.getenv("RATINGS_GITHUB_TOKEN") or "").strip()
+def _env(kind: str, name: str) -> str:
+    """REPORTS_* settings fall back to RATINGS_*; the remote path never does (different files)."""
+    val = (os.getenv(f"{kind}_GITHUB_{name}") or "").strip()
+    if not val and kind != RATINGS and name != "PATH":
+        val = (os.getenv(f"{RATINGS}_GITHUB_{name}") or "").strip()
+    return val
+
+
+def _settings(kind: str = RATINGS) -> dict | None:
+    token = _env(kind, "TOKEN")
     if not token:
         return None
     return {
         "token": token,
-        "repo": (os.getenv("RATINGS_GITHUB_REPO") or DEFAULT_REPO).strip(),
-        "branch": (os.getenv("RATINGS_GITHUB_BRANCH") or "data").strip(),
-        "path": (os.getenv("RATINGS_GITHUB_PATH") or "user_ratings.jsonl").strip().lstrip("/"),
+        "repo": _env(kind, "REPO") or DEFAULT_REPO,
+        "branch": _env(kind, "BRANCH") or "data",
+        "path": (_env(kind, "PATH") or _DEFAULT_PATHS[kind]).lstrip("/"),
     }
 
 
-def is_enabled() -> bool:
-    return _settings() is not None
+def is_enabled(kind: str = RATINGS) -> bool:
+    return _settings(kind) is not None
 
 
 def _headers(cfg: dict) -> dict:
@@ -99,23 +124,37 @@ def _ensure_branch(cfg: dict) -> None:
         created.raise_for_status()
 
 
-def push_rating(entry: dict, attempts: int = 4) -> bool:
-    """Append one rating to the backup file. Returns True when it was stored on GitHub."""
-    cfg = _settings()
+def repo_is_private(cfg: dict) -> bool:
+    """True only when GitHub confirms the target repo is private (unknown counts as public)."""
+    if cfg["repo"] in _PRIVATE_CACHE:
+        return _PRIVATE_CACHE[cfg["repo"]]
+    try:
+        r = requests.get(f"{API}/repos/{cfg['repo']}", headers=_headers(cfg), timeout=15)
+        private = r.status_code == 200 and bool(r.json().get("private"))
+    except Exception:
+        return False  # do not cache a network failure
+    _PRIVATE_CACHE[cfg["repo"]] = private
+    return private
+
+
+def push_line(entry: dict, kind: str = RATINGS, id_field: str = "rating_id", attempts: int = 4) -> bool:
+    """Append one JSON row to the backup file for ``kind``. Returns True when it was stored on GitHub."""
+    cfg = _settings(kind)
     if cfg is None:
         return False
     line = json.dumps(entry, ensure_ascii=False)
+    row_id = str(entry.get(id_field) or "")
     with _PUSH_LOCK:
         try:
             _ensure_branch(cfg)
             for _ in range(attempts):
                 text, sha = _get_file(cfg)
-                if entry.get("rating_id") and f'"rating_id": "{entry["rating_id"]}"' in text:
+                if row_id and f'"{id_field}": "{row_id}"' in text:
                     return True  # already stored
                 if text and not text.endswith("\n"):
                     text += "\n"
                 body = {
-                    "message": f"ratings: add {entry.get('rating_id', '')}",
+                    "message": f"{kind.lower()}: add {row_id}",
                     "content": base64.b64encode((text + line + "\n").encode("utf-8")).decode("ascii"),
                     "branch": cfg["branch"],
                 }
@@ -133,8 +172,13 @@ def push_rating(entry: dict, attempts: int = 4) -> bool:
                     continue
                 r.raise_for_status()
         except Exception as exc:  # never break the app over a backup
-            print(f"[ratings-sync] push failed: {exc}", flush=True)
+            print(f"[{kind.lower()}-sync] push failed: {exc}", flush=True)
     return False
+
+
+def push_rating(entry: dict, attempts: int = 4) -> bool:
+    """Append one rating to the backup file. Returns True when it was stored on GitHub."""
+    return push_line(entry, RATINGS, "rating_id", attempts)
 
 
 def push_rating_async(entry: dict) -> None:
@@ -142,21 +186,38 @@ def push_rating_async(entry: dict) -> None:
         threading.Thread(target=push_rating, args=(dict(entry),), daemon=True).start()
 
 
-def restore_into(ratings_path: Path) -> int:
-    """Merge the GitHub backup into the local ratings file. Returns how many rows were added."""
-    cfg = _settings()
+def push_report(entry: dict, attempts: int = 4) -> bool:
+    """Back up one problem report. The free-text comment goes only to a private repo."""
+    cfg = _settings(REPORTS)
+    if cfg is None:
+        return False
+    row = dict(entry)
+    if row.get("comment") and not repo_is_private(cfg):
+        row["comment"] = ""
+        row["comment_withheld"] = True
+    return push_line(row, REPORTS, "report_id", attempts)
+
+
+def push_report_async(entry: dict) -> None:
+    if is_enabled(REPORTS):
+        threading.Thread(target=push_report, args=(dict(entry),), daemon=True).start()
+
+
+def restore_into(ratings_path: Path, kind: str = RATINGS, id_field: str = "rating_id") -> int:
+    """Merge the GitHub backup into the local file. Returns how many rows were added."""
+    cfg = _settings(kind)
     if cfg is None:
         return 0
     try:
         remote_text, _ = _get_file(cfg)
     except Exception as exc:
-        print(f"[ratings-sync] restore failed: {exc}", flush=True)
+        print(f"[{kind.lower()}-sync] restore failed: {exc}", flush=True)
         return 0
     local_text = ratings_path.read_text(encoding="utf-8") if ratings_path.exists() else ""
     local_ids = set()
     for ln in local_text.splitlines():
         try:
-            local_ids.add(json.loads(ln).get("rating_id"))
+            local_ids.add(json.loads(ln).get(id_field))
         except Exception:
             continue
     new_lines = []
@@ -165,7 +226,7 @@ def restore_into(ratings_path: Path) -> int:
         if not ln:
             continue
         try:
-            rid = json.loads(ln).get("rating_id")
+            rid = json.loads(ln).get(id_field)
         except Exception:
             continue
         if rid and rid not in local_ids:
