@@ -422,9 +422,15 @@ def _admin_password() -> str:
 def _tab_problem_reports() -> None:
     """Public part shows counts only. Comment text needs the owner password (per-session unlock)."""
     import hmac
+    import importlib
 
+    from src import ratings_sync
     from src.problem_reports import load_reports, summarize_reports
-    from src.ratings_sync import REPORTS, is_enabled
+
+    if not hasattr(ratings_sync, "REPORTS"):
+        ratings_sync = importlib.reload(ratings_sync)
+    REPORTS = ratings_sync.REPORTS
+    is_enabled = ratings_sync.is_enabled
 
     rows = load_reports()
     summary = summarize_reports(rows)

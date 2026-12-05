@@ -169,13 +169,25 @@ def _sync_streamlit_secrets() -> None:
 @st.cache_resource(show_spinner=False)
 def _restore_ratings_backup_once() -> int:
     """Pull star ratings and problem reports saved on GitHub back after a restart (once per process)."""
+    import importlib
+
+    from src import ratings_sync
     from src.problem_reports import DEFAULT_REPORTS_PATH
     from src.ratings import DEFAULT_RATINGS_PATH
-    from src.ratings_sync import REPORTS, restore_into
 
-    added = restore_into(DEFAULT_RATINGS_PATH)
-    added += restore_into(DEFAULT_REPORTS_PATH, kind=REPORTS, id_field="report_id")
-    return added
+    # Streamlit Cloud hot-reloads streamlit_app.py inside the same Python process without
+    # reloading already-imported submodules; refresh ratings_sync if stale in sys.modules.
+    if not hasattr(ratings_sync, "REPORTS") or not hasattr(ratings_sync, "push_report_async"):
+        ratings_sync = importlib.reload(ratings_sync)
+
+    try:
+        added = ratings_sync.restore_into(DEFAULT_RATINGS_PATH)
+        added += ratings_sync.restore_into(
+            DEFAULT_REPORTS_PATH, kind=ratings_sync.REPORTS, id_field="report_id"
+        )
+        return added
+    except Exception:
+        return 0
 
 
 def _ollama_enabled() -> bool:
