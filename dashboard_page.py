@@ -133,6 +133,24 @@ def _tab_runs(runs: pd.DataFrame, items: pd.DataFrame) -> None:
         with st.expander("ตารางรายข้อ"):
             st.dataframe(items, use_container_width=True, hide_index=True)
 
+    _seed_coverage_section(items)
+
+
+def _seed_coverage_section(items: pd.DataFrame) -> None:
+    """Which SymPy seed archetypes fit each sub-skill, and how often generated items actually got a seed."""
+    from src.sympy_seeds import seed_coverage
+
+    bp = rs.load_json(rs.PROJECT_ROOT / "data" / "reports" / "topic_blueprint_2570.json") or {}
+    cov = pd.DataFrame(seed_coverage(bp.get("subskill_probs")))
+    if not items.empty and "sub_skill_id" in items.columns and "gate_seeded" in items.columns:
+        seeded = items.assign(_s=items["gate_seeded"].astype(str).str.lower() == "true")
+        rate = seeded.groupby("sub_skill_id")["_s"].agg(["count", "mean"]).rename(
+            columns={"count": "items_logged", "mean": "seeded_rate"}
+        )
+        cov = cov.merge(rate, left_on="sub_skill_id", right_index=True, how="left")
+    with st.expander(f"ความครอบคลุม seed ต่อหัวข้อย่อย ({int((cov['n_archetypes'] > 0).sum())}/{len(cov)} หัวข้อย่อยมี seed)"):
+        st.dataframe(cov, use_container_width=True, hide_index=True)
+
 
 def _tab_quality(quality: dict | None) -> None:
     with st.expander("อัปโหลดไฟล์ให้คะแนน (CSV) เพื่อดูผลทันที"):

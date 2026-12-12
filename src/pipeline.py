@@ -187,6 +187,22 @@ def cmd_log_experiment(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_seed_coverage(args: argparse.Namespace) -> int:
+    from src.sympy_seeds import ARCHETYPES, seed_coverage
+
+    bp_path = REPORTS_DIR / f"topic_blueprint_{args.target_year}.json"
+    probs = json.loads(bp_path.read_text(encoding="utf-8")).get("subskill_probs", {}) if bp_path.exists() else {}
+    rows = seed_coverage(probs)
+    covered = [r for r in rows if r["n_archetypes"] > 0]
+    mass = sum(r["blueprint_weight"] for r in covered)
+    print(f"Seed archetypes: {len(ARCHETYPES)} | sub-skills with a seed: {len(covered)}/{len(rows)} "
+          f"| blueprint weight covered: {mass:.1%}")
+    print("| sub_skill_id | chapter | weight | n | archetypes |\n|---|---|---|---|---|")
+    for r in rows:
+        print(f"| {r['sub_skill_id']} | {r['chapter_id']} | {r['blueprint_weight']:.4f} | {r['n_archetypes']} | {r['archetypes'] or '-'} |")
+    return 0 if args.allow_gaps or len(covered) == len(rows) else 1
+
+
 def cmd_forecast(args: argparse.Namespace) -> int:
     questions, _source = _load_questions_for_stats()
     mode: ModelMode = args.mode
@@ -303,6 +319,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_er = sub.add_parser("eval-report", help="Summarise eval/ratings/*.csv into results/quality_report.json")
     p_er.set_defaults(func=cmd_eval_report)
+
+    p_cov = sub.add_parser("seed-coverage", help="Show which SymPy seed archetypes fit each sub-skill")
+    p_cov.add_argument("--target-year", type=int, default=2570)
+    p_cov.add_argument("--allow-gaps", action="store_true", help="Exit 0 even if some sub-skill has no seed")
+    p_cov.set_defaults(func=cmd_seed_coverage)
 
     p_ex = sub.add_parser("log-experiment", help="Append one row to results/experiments.csv")
     p_ex.add_argument("--change", required=True)
