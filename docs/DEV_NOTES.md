@@ -36,6 +36,7 @@
 - `[x]` **Phase 2 (v1.5):** Tier 3 ingested (**109 real legacy Saman/chapter questions**, total **224 parsed questions** in `287.4 KB` JSONL).
 - `[x]` **Phase 3 (v2.0):** Zero-Leakage Walk-Forward Ablation Backtest (`src/backtest.py`) — **`model_c_full_3tier` beats a uniform baseline** on `Recall@15` and `Brier Score` (log-loss is worse; hyperparameters were tuned on the same test years) -> topic blueprint for 2570 (`data/reports/topic_blueprint_2570.md`).
 - `[x]` **Phase 4 (v3.0):** SymPy-First Seeders (`src/sympy_seeds.py`), Sandboxed Persistent SymPy Worker (`src/verifier.py`), Multi-Provider Circuit-Breaker Router (`src/llm_router.py`), A-Level 61 Parallel PDF Renderer (`src/pdf_renderer.py`), and Gemini-Dark Interactive Dashboard (`src/server.py`, `web/index.html`).
+- `[x]` **Seeds keyed by sub-skill (2026-12-12):** `ARCHETYPES` in `src/sympy_seeds.py` lists 59 seed archetypes, each with the sub-skill(s) it fits; `generate_verified_seed(..., sub_skill_id=...)` only picks from those and returns None rather than borrow a same-chapter archetype for another sub-skill. All 51 sub-skills have a seed. When adding an archetype, register it in `_SINGLE_ARCHETYPES` (or the chapter's map) and `tests/test_seed_subskills.py` runs it in the sandbox at levels 1–3 and requires the stated answer to be exact (no rounding).
 
 ---
 

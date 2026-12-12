@@ -25,6 +25,7 @@
 | Phase 1 ขั้น 0: Pilot 20 ข้อ ผู้จัดทำตรวจคนเดียว | ⏳ วางแผนแล้ว ยังไม่ได้ให้คะแนน (ยังไม่มีตัวเลข) |
 | Phase 3 ข้อ 1: audit fail-closed | ✅ เสร็จ (ตัวนับ `audit_error`, `audit_reject` อยู่ใน run log) |
 | audit ข้อที่สลับโค้ด seed | ✅ เสร็จ 2026-12-12 (ตัวนับ `seed_code_swap`, คอลัมน์ `gate_seed_swap`; ตั้ง `AUDIT_PROVIDER`/`AUDIT_MODEL` ได้แต่ไม่บังคับ) |
+| ผูก seed กับหัวข้อย่อย (ข้อเสนอข้อ 2) | ✅ เสร็จ 2026-12-12: seed 59 แบบระบุหัวข้อย่อยที่ใช้ได้ ข้อสอบได้เฉพาะ seed ที่ตรงหัวข้อย่อย ครบ 51/51 หัวข้อย่อย (`python -m src.pipeline seed-coverage`, คอลัมน์ `gate_seed_archetype`) ยังไม่มีตัวเลขว่าเฉลยผิดลดลงเท่าไร ต้องรอวัดตามข้อเสนอข้อ 1 |
 | Phase 4 ข้อ 1: baseline "ออกเหมือนปีที่แล้ว" และ "นับความถี่ตรงๆ" | ✅ รันแล้ว: model_c ชนะ "นับความถี่ตรงๆ" 4/4 ปี แต่ห่างแค่ 0.009 Brier (ดูตารางใน README) |
 | Phase 4 ข้อ 5: metadata สำหรับรัน backtest จาก clone เปล่า | ✅ commit `data/metadata/exam_metadata.jsonl` แล้ว (892 ข้อ ไม่มีตัวโจทย์) |
 | จำกัด RAM/CPU/ไฟล์ของ SymPy worker | ✅ เสร็จ (ยังไม่ใช่ Docker) |

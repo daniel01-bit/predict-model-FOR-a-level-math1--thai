@@ -157,8 +157,22 @@ def _pick_seed_for_slot(
     question_format: QuestionFormat,
     difficulty_level: int = 1,
     exclude_archetypes: set[str] | None = None,
+    sub_skill_id: str | None = None,
 ):
-    """Pick a SymPy-First seed respecting difficulty_level, non-repeating archetypes, and Part 2 bounds."""
+    """Pick a SymPy-First seed for the slot's sub-skill, respecting difficulty_level, non-repeating archetypes,
+    and Part 2 bounds. Returns None when no archetype fits the sub-skill (no mismatched seed is forced)."""
+    s = _pick_seed_inner(chapter_id, question_format, difficulty_level, exclude_archetypes, sub_skill_id)
+    run_log.bump("seed_matched" if s is not None else "seed_none_for_subskill")
+    return s
+
+
+def _pick_seed_inner(
+    chapter_id: str,
+    question_format: QuestionFormat,
+    difficulty_level: int,
+    exclude_archetypes: set[str] | None,
+    sub_skill_id: str | None,
+):
     import sympy as sp
 
     for _ in range(10):
@@ -166,6 +180,7 @@ def _pick_seed_for_slot(
             chapter_id,
             difficulty_level=difficulty_level,
             exclude_archetypes=exclude_archetypes,
+            sub_skill_id=sub_skill_id,
         )
         if s is None or question_format == QuestionFormat.MCQ_5:
             if s is not None and s.archetype_id and exclude_archetypes is not None:
@@ -417,6 +432,7 @@ def generate_verified_slot(
         slot.question_format,
         difficulty_level=difficulty_level,
         exclude_archetypes=used_archetypes,
+        sub_skill_id=slot.sub_skill_id,
     )
     _, diversity_hint = sample_diversity_directive(slot.chapter_id, used_archetypes=used_archetypes)
     few_shot_block = format_few_shot_block(slot.chapter_id, k=1)
@@ -656,6 +672,7 @@ def generate_verified_slot(
                         "attempts": attempt + 1,
                         "audit": audit_state,
                         "seeded": seed_obj is not None,
+                        "seed_archetype": seed_obj.archetype_id if seed_obj is not None else "",
                         "seed_swap": seed_swapped,
                     },
                 )
@@ -824,6 +841,7 @@ def generate_verified_batch(
             slot.question_format,
             difficulty_level=difficulty_level,
             exclude_archetypes=batch_used,
+            sub_skill_id=slot.sub_skill_id,
         )
         if seed_obj is not None:
             seeded_slots.add(slot.slot_number)
@@ -967,6 +985,7 @@ def generate_verified_batch(
                         "attempts": 1,
                         "audit": "skipped_seeded",
                         "seeded": True,
+                        "seed_archetype": getattr(seed_by_slot.get(slot.slot_number), "archetype_id", ""),
                         "seed_swap": False,
                     },
                 )
@@ -996,6 +1015,7 @@ def generate_verified_batch(
                             "attempts": 1,
                             "audit": "passed",
                             "seeded": slot.slot_number in seeded_slots,
+                            "seed_archetype": getattr(seed_by_slot.get(slot.slot_number), "archetype_id", ""),
                             "seed_swap": swapped,
                         },
                     )
