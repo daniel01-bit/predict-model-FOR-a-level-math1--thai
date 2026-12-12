@@ -20,7 +20,7 @@
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
 | Size | ~13,600 lines of Python (including tests) |
-| Tests | 87 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports; no test measures question quality |
+| Tests | 93 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-swap audit; no test measures question quality |
 | Question quality | **Not measured yet.** The rating tools are ready (`eval/RUBRIC.md`, `eval-sheet`, `eval-report`), but no human ratings have been collected, so no figure exists for how many generated questions are correct, clear, or on-level |
 | Quality pilot | **Planned, not rated yet.** First step: 20 generated questions (+5 real past-exam questions mixed in blind) rated by the author alone ([ROADMAP.md](ROADMAP.md), Phase 1 step 0). Any figure from it will be labeled **"pilot, 1 rater, n=20, 95% CI"**: the CI is wide and one rater gives no Cohen's κ. The 120-item, 2–3-rater study remains the goal. Star ratings from the public Streamlit site are not used as quality evidence |
 | Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
@@ -47,13 +47,13 @@ flowchart LR
 
 - **Frequency forecaster (`src/frequency_forecaster.py`, was `src/model.py`):** weighted sub-skill counts from recent A-Level exams, the curriculum list, and older exams with time decay. No machine-learning training and no LLM.
 - **Verifier (`src/verifier.py`):** runs LLM-written SymPy code in a separate long-lived subprocess with a restricted builtins/module whitelist and timeouts; rejects empty/ambiguous/non-real answers, out-of-range numeric answers, duplicate choices, and common LaTeX corruption.
-- **Generator (`src/generator.py`):** for many sub-skills, numbers are chosen by SymPy first and the LLM only writes the wording; failed items get one repair attempt, then the slot may fall back to another sub-skill in the same strand. Items that pass SymPy on the first try skip the extra LLM logic audit to save quota.
+- **Generator (`src/generator.py`):** for many sub-skills, numbers are chosen by SymPy first and the LLM only writes the wording; failed items get one repair attempt, then the slot may fall back to another sub-skill in the same strand. Seeded items that pass SymPy on the first try with the LLM's own code skip the extra LLM logic audit to save quota. If the LLM's own SymPy code disagrees with its key and the seed's code is swapped in, the item is logged (`seed_code_swap`) and must pass the logic audit.
 - **Past-exam lookup (`src/past_exam_lookup.py`, was `src/rag_retriever.py`):** an in-memory index of the parsed past questions, looked up by chapter / sub-skill / difficulty, that feeds 1–2 real examples into the prompt as style references. It is **metadata lookup, not embedding/vector search**. An anti-copy check (`difflib` similarity ≥ 0.60 after masking numbers) rejects questions that copy a reference too closely.
 - **Deduplication (`src/dedup.py`):** Thai character 5-gram Jaccard + SHA-1 to block near-identical questions.
 - **LLM router (`src/llm_router.py`):** Gemini / OpenAI / Anthropic / OpenRouter / Ollama with retry, cooldown on 429/503, and quota counters.
 - **Output:** FastAPI web UI or Streamlit app; A4 PDF via headless Chromium + KaTeX.
 
-> **What "SymPy-checked" means:** the answer key matches what the LLM's own SymPy code computes, and the checks above pass. The same LLM writes both the question and the code, so if it misreads its own question, the code is wrong in the same way and still passes. It does **not** guarantee the Thai wording is unambiguous or that the difficulty matches the real exam. The LLM logic audit **fails closed** (since 2026-12-02): if the audit call errors, the item is rejected (`AUDIT_FAIL_OPEN=1` restores the old behaviour). Items whose numbers come from a pre-verified SymPy seed and pass on the first try still skip the audit.
+> **What "SymPy-checked" means:** the answer key matches what the LLM's own SymPy code computes, and the checks above pass. The same LLM writes both the question and the code, so if it misreads its own question, the code is wrong in the same way and still passes. It does **not** guarantee the Thai wording is unambiguous or that the difficulty matches the real exam. The LLM logic audit **fails closed** (since 2026-12-02): if the audit call errors, the item is rejected (`AUDIT_FAIL_OPEN=1` restores the old behaviour). Items whose numbers come from a pre-verified SymPy seed and pass on the first try with the LLM's own code still skip the audit. Since 2026-12-12, an item where the seed's code had to replace the LLM's own code (a sign the LLM may have misread its own question) is always audited, fail-closed, and counted as `seed_code_swap` in the run log. The audit is a fresh call to the same model by default; it sees only the question, the choices and the stated answer (not the solution steps, the SymPy code or the generation conversation), and is told to solve the question itself before comparing. Set `AUDIT_PROVIDER` / `AUDIT_MODEL` to audit with a different model (used only if that provider has an API key; otherwise the writer's model is used and `audit_model_unavailable` is counted). The Thai solution steps (`solution_steps_th`) are still not checked beyond LaTeX and a narrow contradiction rule.
 
 ### Walk-Forward Backtest (small sample)
 
@@ -88,7 +88,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 87 tests
+python -m pytest -q         # 93 tests
 ```
 
 ### Security Note
@@ -102,6 +102,7 @@ Public Streamlit app hardening (2026-12-01):
 - Remaining risk: code written by a cloud LLM still runs in the `exec()` sandbox, so a prompt-injected model could try to escape it. The container isolation above is still needed for a fully trusted public deployment.
 - **OS limits on the SymPy worker (2026-12-02, Linux/macOS):** 1 GB address space (`SYMPY_WORKER_MAX_MB`), 10 CPU-seconds per request (`SYMPY_WORKER_CPU_S`), no file writes, 64 open files, and code over 20,000 characters is rejected. These reduce the damage of an escape; they do not replace a container.
 - **The LLM logic audit now fails closed:** if the auditor cannot be reached, the item is not accepted. `AUDIT_FAIL_OPEN=1` restores the old behaviour.
+- **Seed-code swaps are audited (2026-12-12):** see "What SymPy-checked means" above.
 
 ### Recording Results
 
@@ -153,6 +154,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 
 | Date | Change |
 | :--- | :--- |
+| 2026-12-12 | Seed-code swaps logged (`seed_code_swap`, item column `gate_seed_swap`) and always sent to the fail-closed logic audit; the auditor no longer sees the solution steps and solves the question itself first; optional `AUDIT_PROVIDER` / `AUDIT_MODEL` |
 | 2026-12-05 | "Report a wrong question" box under every result: anonymous, comment scrubbed of contact details, counts public on the dashboard, comment text only behind `DASHBOARD_ADMIN_PASSWORD`, backed up to GitHub (comments only to a private repo) |
 | 2026-12-04 | Optional automatic backup of star ratings to a GitHub `data` branch (`RATINGS_GITHUB_TOKEN`), restored on app start-up |
 | 2026-12-04 | Pilot rating sheet kept blind: chapter names and MCQ answer keys are shown the same way for AI and real items (real items used to show an English chapter id); `eval-sheet` warns when it finds fewer AI or real questions than asked |
@@ -181,7 +183,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
 | ขนาด | ~13,600 บรรทัด (รวมเทสต์) |
-| เทสต์ | 87 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
+| เทสต์ | 93 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, audit ข้อที่สลับโค้ด seed) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
 | คุณภาพโจทย์ | **ยังไม่เคยวัด** เครื่องมือให้คะแนนพร้อมแล้ว (`eval/RUBRIC.md`) แต่ยังไม่มีคนตรวจ จึงยังไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % |
 | Pilot คุณภาพ | **วางแผนแล้ว ยังไม่ได้ให้คะแนน** ขั้นแรก: โจทย์ AI 20 ข้อ (+ข้อสอบจริง 5 ข้อผสมแบบ blind) ผู้จัดทำตรวจคนเดียว ([ROADMAP.md](ROADMAP.md)) ตัวเลขที่ได้ต้องติดป้าย **"pilot, 1 rater, n=20, 95% CI"** เสมอ เพราะช่วงความเชื่อมั่นกว้างและคนเดียวคำนวณ κ ไม่ได้ เป้าหมายจริงยังเป็นชุด 120 ข้อ ผู้ประเมิน 2–3 คน ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะไม่นับเป็นหลักฐานคุณภาพ |
 | หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และชนะการ "นับความถี่ตรงๆ" แค่นิดเดียว |
@@ -198,6 +200,8 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 5. ส่งออกเป็นแบบฝึกบนเว็บ หรือ PDF A4
 
 > **"ตรวจด้วย SymPy" หมายถึง** เฉลยตรงกับที่โค้ด SymPy ของ LLM คำนวณได้และผ่านกฎข้างต้น LLM ตัวเดียวกันเขียนทั้งโจทย์และโค้ด ถ้ามันเข้าใจโจทย์ตัวเองผิด โค้ดก็ผิดตามและยังผ่าน **ไม่ได้รับประกัน** ว่าโจทย์ภาษาไทยไม่กำกวม หรือระดับความยากตรงข้อสอบจริง ส่วน logic audit เป็นแบบ **fail-closed** แล้ว (ถ้าเรียก audit ไม่สำเร็จ ข้อนั้นไม่ผ่าน)
+>
+> **ข้อที่สลับโค้ด seed (ตั้งแต่ 2026-12-12):** ข้อที่ใช้ seed และผ่าน SymPy รอบแรกด้วยโค้ดของ LLM เองยังข้าม audit เหมือนเดิม แต่ถ้าโค้ดของ LLM คำนวณไม่ตรงกับเฉลยของมันเอง (สัญญาณว่าอาจอ่านโจทย์ตัวเองผิด) แล้วระบบเอาโค้ดของ seed มาใช้แทน ข้อนั้นจะถูกบันทึกเป็น `seed_code_swap` ใน run log และต้องผ่าน logic audit แบบ fail-closed ทุกครั้ง audit ใช้โมเดลตัวเดียวกันได้ เพราะเป็นการเรียกใหม่แยกจากตอนสร้างโจทย์ เห็นแค่โจทย์ ตัวเลือก และคำตอบที่ระบุ (ไม่เห็นวิธีทำ โค้ด SymPy หรือบทสนทนาตอนสร้าง) และถูกสั่งให้แก้โจทย์เองก่อนเทียบ ถ้าอยากใช้โมเดลอื่นตรวจ ตั้ง `AUDIT_PROVIDER` / `AUDIT_MODEL` (ใช้เมื่อ provider นั้นมี API key เท่านั้น ถ้าไม่มีจะกลับไปใช้โมเดลเดิมและนับ `audit_model_unavailable`) ส่วนวิธีทำภาษาไทย (`solution_steps_th`) ยังไม่มีอะไรตรวจนอกจาก LaTeX และกฎจับค่าขัดกันแบบแคบ ๆ
 
 ### ผล backtest (ตัวอย่างน้อย)
 
@@ -239,7 +243,7 @@ python -m pytest -q
 
 | บันทึกอะไร | ไฟล์ | ทำอย่างไร |
 | :--- | :--- | :--- |
-| **การสร้างโจทย์แต่ละรอบ** | `results/runs/<วันเวลา>_<run_id>.jsonl` | บันทึกเองอัตโนมัติทุกครั้งที่สร้างข้อสอบ: commit, เวอร์ชัน prompt, provider/model, จำนวนครั้งที่ SymPy ไม่ผ่าน, audit ปฏิเสธ/เรียกไม่ได้, จำนวนเรียก LLM, เวลาต่อข้อ, และรายข้อว่าผ่านทางไหนกี่รอบ **ไม่เก็บตัวโจทย์และ API key** |
+| **การสร้างโจทย์แต่ละรอบ** | `results/runs/<วันเวลา>_<run_id>.jsonl` | บันทึกเองอัตโนมัติทุกครั้งที่สร้างข้อสอบ: commit, เวอร์ชัน prompt, provider/model, จำนวนครั้งที่ SymPy ไม่ผ่าน, audit ปฏิเสธ/เรียกไม่ได้, จำนวนข้อที่สลับโค้ด seed (`seed_code_swap`), จำนวนเรียก LLM, เวลาต่อข้อ, และรายข้อว่าผ่านทางไหนกี่รอบ **ไม่เก็บตัวโจทย์และ API key** |
 | **คุณภาพโจทย์ (คนตรวจ)** | `eval/ratings/*.csv` → `results/quality_report.json` | `python -m src.pipeline eval-sheet --exam <exam.json> --n 30 --n-real 10` → ให้คนตรวจกรอกตาม [`eval/RUBRIC.md`](eval/RUBRIC.md) → `python -m src.pipeline eval-report` |
 | **คำทำนายเทียบข้อสอบจริง** | `results/forecast_2570/` | ล็อกไว้แล้วใน `prediction_frozen.json` (มี SHA-256 และ commit) หลังสอบกรอก `actual.csv` แล้วรัน `python -m src.pipeline score-forecast --target-year 2570` |
 | **สมุดการทดลอง** | `results/experiments.csv` | ทุกครั้งที่แก้อะไร: `python -m src.pipeline log-experiment --change "..." --metric "..." --before ... --after ... --decision keep` |
@@ -264,6 +268,7 @@ python -m pytest -q
 
 | วันที่ | เปลี่ยนอะไร |
 | :--- | :--- |
+| 2026-12-12 | บันทึกทุกครั้งที่สลับโค้ด seed (`seed_code_swap`, คอลัมน์รายข้อ `gate_seed_swap`) และบังคับให้ข้อนั้นผ่าน logic audit แบบ fail-closed, audit ไม่เห็นวิธีทำและต้องแก้โจทย์เองก่อน, ตั้ง `AUDIT_PROVIDER` / `AUDIT_MODEL` ได้ (ไม่บังคับ) |
 | 2026-12-05 | กล่อง "รายงานโจทย์ผิด" ใต้ผลทุกแบบ: ไม่ระบุตัวตน ลบข้อมูลติดต่อออกจากคอมเมนต์ Dashboard แสดงแค่จำนวน คอมเมนต์ดูได้เมื่อใส่ `DASHBOARD_ADMIN_PASSWORD` สำรองขึ้น GitHub (คอมเมนต์ไปเฉพาะ repo private) |
 | 2026-12-04 | สำรองรีวิวดาวอัตโนมัติไปบรานช์ `data` บน GitHub (ตั้ง `RATINGS_GITHUB_TOKEN`) และโหลดกลับเมื่อแอปเริ่ม |
 | 2026-12-04 | ใบประเมิน pilot blind จริง: ชื่อบทและเฉลยปรนัยแสดงแบบเดียวกันทั้งโจทย์ AI และข้อสอบจริง (เดิมข้อสอบจริงแสดงชื่อบทภาษาอังกฤษ ทำให้รู้ว่าข้อไหนของจริง) และ `eval-sheet` เตือนถ้าได้โจทย์ AI หรือข้อสอบจริงน้อยกว่าที่ขอ |

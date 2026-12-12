@@ -21,6 +21,7 @@ from src.llm_router import (
     JobCancelledError,
     check_cancelled,
     generate_structured_json,
+    get_api_key,
     recommend_batch_size,
     recommend_workers,
     set_ai_activity,
@@ -89,12 +90,33 @@ DIFFICULTY_LEVEL_PROFILES: dict[int, dict] = {
 
 
 # Bump this whenever a generation/audit prompt changes, so run logs can compare prompt versions.
-PROMPT_VERSION = "2026-12-02.1"
+PROMPT_VERSION = "2026-12-12.1"
 
 
 def audit_fail_open() -> bool:
     """Old behaviour (treat an unreachable auditor as a pass) only when AUDIT_FAIL_OPEN=1."""
     return os.environ.get("AUDIT_FAIL_OPEN", "").strip() == "1"
+
+
+def audit_target(provider: str, model_name: str) -> tuple[str, str]:
+    """Provider/model for the logic audit.
+
+    Default: the same model as the writer, in a fresh call that sees only the question,
+    the choices and the stated answer (never the generation conversation or the SymPy code).
+    Optional: set AUDIT_PROVIDER (and AUDIT_MODEL) to audit with a different model. If that
+    provider has no API key in this session, the writer's model is used instead.
+    """
+    alt_provider = os.environ.get("AUDIT_PROVIDER", "").strip()
+    alt_model = os.environ.get("AUDIT_MODEL", "").strip()
+    if not alt_provider and not alt_model:
+        return provider, model_name
+    alt_provider = alt_provider or provider
+    if alt_provider != provider and alt_provider != "ollama" and not get_api_key(alt_provider):
+        run_log.bump("audit_model_unavailable")
+        return provider, model_name
+    if alt_provider != provider and not alt_model:
+        return provider, model_name
+    return alt_provider, (alt_model or model_name)
 
 
 def get_difficulty_profile(level: int) -> dict:
@@ -201,18 +223,19 @@ def audit_math_logic_batch(
     check_cancelled(cancel_event)
     if not candidates:
         return {}
+    provider, model_name = audit_target(provider, model_name)
     blocks = []
     for slot, d in candidates:
         blocks.append(
             f"[ข้อที่ {slot.slot_number}] รูปแบบ={slot.question_format.value}\n"
             f"โจทย์: {d.stem_latex}\n"
             f"ตัวเลือก: {d.choices_latex}\n"
-            f"คำตอบที่ระบุ: {d.answer}\n"
-            f"วิธีทำ: {d.solution_steps_th}"
+            f"คำตอบที่ระบุ: {d.answer}"
         )
     audit_prompt = (
         "คุณคือกรรมการตรวจความถูกต้องทางคณิตศาสตร์ระดับ สสวท. (เข้มงวดสูงสุด)\n"
         "ตรวจสอบโจทย์ทุกข้อด้านล่างว่ามีข้อบกพร่องเหล่านี้หรือไม่:\n"
+        "0. แก้โจทย์เองจากตัวโจทย์ก่อน โดยยังไม่ดูคำตอบที่ระบุ แล้วจึงเทียบ ถ้าคำตอบของคุณไม่ตรงกับคำตอบที่ระบุ ให้ตั้ง logically_valid=false\n"
         "1. เงื่อนไขขัดแย้งกันเองหรือเป็นไปไม่ได้ทางคณิตศาสตร์ (เช่น กำหนด x!=0 แต่สมการบังคับ x=0, กำหนดค่าเฉลี่ยและมัธยฐานที่ขัดแย้งกัน, กำหนดลิมิตไม่เท่ากับค่าฟังก์ชันแต่ให้หาความต่อเนื่อง, จุดบนไฮเพอร์โบลาตัดเส้นกำกับ)\n"
         "2. หาคำตอบไม่ได้ หรือมีหลายคำตอบที่ขัดกับโจทย์ หรือเงื่อนไขไม่ครบ (เช่น ขาดชื่อรูป/สามเหลี่ยม)\n"
         "3. ตัวเลือกไม่สอดคล้องกับสิ่งที่โจทย์ถาม (เช่น โจทย์ถามประพจน์ใดสมมูล แต่ตัวเลือกเป็นตัวเลข 1,2,3,4,5)\n"
@@ -576,6 +599,7 @@ def generate_verified_slot(
             session_stems=session_stems,
             check_generated_history=True,
         )
+        seed_swapped = False
         if not ver.passed and seed_obj is not None and provider != "ollama":
             # Neuro-Symbolic Fallback: if LLM's sympy_code had a syntax/runtime slip but stem preserved seed numbers,
             # verify using the pre-verified seed_obj.sympy_code before wasting a slow retry!
@@ -595,10 +619,14 @@ def generate_verified_slot(
                     check_generated_history=True,
                 )
                 if alt_ver.passed:
+                    # The LLM's own code disagreed with its key, so it may have misread its own
+                    # question. Log the swap and never let it skip the logic audit.
                     draft, ver = alt_draft, alt_ver
+                    seed_swapped = True
+                    run_log.bump("seed_code_swap")
         if ver.passed:
             # Skip redundant LLM Logic Audit on Local Ollama (SymPy + 5 Global Gates already enforce correctness)
-            needs_llm_audit = (provider != "ollama") and ((seed_obj is None) or (attempt > 0))
+            needs_llm_audit = (provider != "ollama") and ((seed_obj is None) or (attempt > 0) or seed_swapped)
             if needs_llm_audit:
                 audit_map = audit_math_logic_batch(
                     [(slot, draft)],
@@ -628,6 +656,7 @@ def generate_verified_slot(
                         "attempts": attempt + 1,
                         "audit": audit_state,
                         "seeded": seed_obj is not None,
+                        "seed_swap": seed_swapped,
                     },
                 )
             run_log.bump("audit_reject")
@@ -867,7 +896,7 @@ def generate_verified_batch(
             f"กำลังตรวจ SymPy ทั้ง {len(batch_slots)} ข้อ",
             "เช็กคำตอบจริง + โดเมน + 5 ตัวเลือกไม่ซ้ำ + LaTeX",
         )
-        sympy_passed: list[tuple[ExamSlot, GeneratedQuestionDraft, object]] = []
+        sympy_passed: list[tuple[ExamSlot, GeneratedQuestionDraft, object, bool]] = []
         batch_seen_stems = exam_seen_stems if exam_seen_stems is not None else []
         for slot, raw_draft in zip(batch_slots, batch_draft.items):
             draft = _sanitize_draft(raw_draft)
@@ -889,6 +918,7 @@ def generate_verified_batch(
                 check_generated_history=True,
             )
             seed_ref = seed_by_slot.get(slot.slot_number)
+            swapped = False
             if not ver.passed and seed_ref is not None:
                 stem_ok, _ = verify_seed_numbers_in_stem(seed_ref, draft.stem_latex)
                 if stem_ok and draft.sympy_code.strip() != seed_ref.sympy_code.strip():
@@ -907,9 +937,11 @@ def generate_verified_batch(
                     )
                     if alt_ver.passed:
                         draft, ver = alt_draft, alt_ver
+                        swapped = True
+                        run_log.bump("seed_code_swap")
             if ver.passed:
                 batch_seen_stems.append(draft.stem_latex)
-                sympy_passed.append((slot, draft, ver))
+                sympy_passed.append((slot, draft, ver, swapped))
             else:
                 run_log.bump("sympy_fail")
                 print(
@@ -918,30 +950,37 @@ def generate_verified_batch(
                 )
 
         # Option A (Selective Audit): SymPy-First items that passed all 5 Global SymPy Gates +
-        # Quality Gates are accepted directly (~50% lower API quota/cost). Only unseeded items
-        # require an extra LLM Logic Audit call; failed items still enter solo repair + audit.
-        audit_candidates: list[tuple[ExamSlot, GeneratedQuestionDraft, object]] = []
-        for slot, draft, ver in sympy_passed:
-            if slot.slot_number in seeded_slots:
+        # Quality Gates are accepted directly (~50% lower API quota/cost). Unseeded items and
+        # seeded items whose own SymPy code was swapped for the seed's code need the LLM Logic
+        # Audit; failed items still enter solo repair + audit.
+        audit_candidates: list[tuple[ExamSlot, GeneratedQuestionDraft, object, bool]] = []
+        for slot, draft, ver, swapped in sympy_passed:
+            if slot.slot_number in seeded_slots and not swapped:
                 GLOBAL_STEM_REGISTRY.register(draft.stem_latex, slot.chapter_id, slot.sub_skill_id)
                 verified_by_slot[slot.slot_number] = _format_verified_item(
                     slot,
                     ctxs[slot.slot_number],
                     draft,
                     ver,
-                    trace={"path": "batch", "attempts": 1, "audit": "skipped_seeded", "seeded": True},
+                    trace={
+                        "path": "batch",
+                        "attempts": 1,
+                        "audit": "skipped_seeded",
+                        "seeded": True,
+                        "seed_swap": False,
+                    },
                 )
             else:
-                audit_candidates.append((slot, draft, ver))
+                audit_candidates.append((slot, draft, ver, swapped))
 
         if audit_candidates:
             audit_map = audit_math_logic_batch(
-                [(s, d) for s, d, _ in audit_candidates],
+                [(s, d) for s, d, _, _ in audit_candidates],
                 provider=provider,
                 model_name=model_name,
                 cancel_event=cancel_event,
             )
-            for slot, draft, ver in audit_candidates:
+            for slot, draft, ver, swapped in audit_candidates:
                 ok_logic, issue = audit_map.get(
                     slot.slot_number, (audit_fail_open(), "auditor returned no verdict for this item")
                 )
@@ -952,7 +991,13 @@ def generate_verified_batch(
                         ctxs[slot.slot_number],
                         draft,
                         ver,
-                        trace={"path": "batch", "attempts": 1, "audit": "passed", "seeded": False},
+                        trace={
+                            "path": "batch",
+                            "attempts": 1,
+                            "audit": "passed",
+                            "seeded": slot.slot_number in seeded_slots,
+                            "seed_swap": swapped,
+                        },
                     )
                 else:
                     run_log.bump("audit_reject")

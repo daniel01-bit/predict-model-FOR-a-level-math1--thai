@@ -16,7 +16,7 @@ from src.ratings import DEFAULT_RATINGS_PATH, get_rating_summary, load_effective
 from src.run_log import runs_dir
 
 _RUN_GROUP_CANDIDATES = ("model", "provider", "prompt_version", "audit_mode", "mode", "difficulty_level", "source", "status", "git_commit")
-_ITEM_GROUP_CANDIDATES = ("chapter_id", "question_format", "gate_path", "gate_audit", "gate_seeded", "difficulty_stars", "strand_id")
+_ITEM_GROUP_CANDIDATES = ("chapter_id", "question_format", "gate_path", "gate_audit", "gate_seeded", "gate_seed_swap", "difficulty_stars", "strand_id")
 
 
 def _pct(x) -> str:
