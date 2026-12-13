@@ -288,13 +288,14 @@ def test_special_math_and_logic_symbols_preserved_end_to_end():
     assert check_latex_and_choice_quality(cleaned, QuestionFormat.MCQ_5, ["0", "1", "2", "3", "4"]) is None
 
     # Verify _seed_logic emits proper LaTeX symbols (no bare ASCII -> or <->)
-    logic_seed = generate_verified_seed("logic", seed=42)
-    assert logic_seed is not None
-    assert r"\rightarrow" in logic_seed.params_description_th
-    assert r"\land" in logic_seed.params_description_th
-    assert r"\lor" in logic_seed.params_description_th
-    assert r"\leftrightarrow" in logic_seed.params_description_th
-    assert r"\sim" in logic_seed.params_description_th
+    # (statements are now drawn from a bank, so check the symbols across several seeds)
+    logic_text = ""
+    for rs in range(12):
+        logic_seed = generate_verified_seed("logic", seed=rs)
+        assert logic_seed is not None
+        logic_text += logic_seed.params_description_th
+    for token in (r"\rightarrow", r"\land", r"\lor", r"\leftrightarrow", r"\sim"):
+        assert token in logic_text, token
 
     # Verify HTML/PDF template keeps all LaTeX commands intact for KaTeX
     html_out = render_exam_html(

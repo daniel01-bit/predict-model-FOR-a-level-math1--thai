@@ -187,6 +187,20 @@ def cmd_log_experiment(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_diversity_report(args: argparse.Namespace) -> int:
+    from src.diversity_report import diversity_report
+
+    bp_path = REPORTS_DIR / f"topic_blueprint_{args.target_year}.json"
+    probs = json.loads(bp_path.read_text(encoding="utf-8")).get("subskill_probs", {}) if bp_path.exists() else {}
+    rep = diversity_report(probs, n_exams=args.exams, seed=args.seed)
+    keys = [k for k in rep["current_default"]]
+    print(f"Offline diversity check over {args.exams} consecutive mock tests (no LLM calls)")
+    print("| metric | fixed sub-skills, no memory | current default |\n|---|---|---|")
+    for k in keys:
+        print(f"| {k} | {rep['fixed_subskills_no_memory'][k]} | {rep['current_default'][k]} |")
+    return 0
+
+
 def cmd_seed_coverage(args: argparse.Namespace) -> int:
     from src.sympy_seeds import ARCHETYPES, seed_coverage
 
@@ -324,6 +338,12 @@ def main(argv: list[str] | None = None) -> int:
     p_cov.add_argument("--target-year", type=int, default=2570)
     p_cov.add_argument("--allow-gaps", action="store_true", help="Exit 0 even if some sub-skill has no seed")
     p_cov.set_defaults(func=cmd_seed_coverage)
+
+    p_dv = sub.add_parser("diversity-report", help="Offline check of how often consecutive mock tests repeat seeds")
+    p_dv.add_argument("--target-year", type=int, default=2570)
+    p_dv.add_argument("--exams", type=int, default=10)
+    p_dv.add_argument("--seed", type=int, default=2570)
+    p_dv.set_defaults(func=cmd_diversity_report)
 
     p_ex = sub.add_parser("log-experiment", help="Append one row to results/experiments.csv")
     p_ex.add_argument("--change", required=True)

@@ -19,8 +19,8 @@
 | Area | Status |
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
-| Size | ~14,900 lines of Python (including tests) |
-| Tests | 160 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-swap audit, sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels); no test measures question quality |
+| Size | ~16,000 lines of Python (including tests) |
+| Tests | 188 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-swap audit, sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels), question diversity (seed number ranges, cross-run seed memory, sub-skill sampling); no test measures question quality |
 | Question quality | **Not measured yet.** The rating tools are ready (`eval/RUBRIC.md`, `eval-sheet`, `eval-report`), but no human ratings have been collected, so no figure exists for how many generated questions are correct, clear, or on-level |
 | Quality pilot | **Planned, not rated yet.** First step: 20 generated questions (+5 real past-exam questions mixed in blind) rated by the author alone ([ROADMAP.md](ROADMAP.md), Phase 1 step 0). Any figure from it will be labeled **"pilot, 1 rater, n=20, 95% CI"**: the CI is wide and one rater gives no Cohen's κ. The 120-item, 2–3-rater study remains the goal. Star ratings from the public Streamlit site are not used as quality evidence |
 | Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
@@ -47,7 +47,8 @@ flowchart LR
 
 - **Frequency forecaster (`src/frequency_forecaster.py`, was `src/model.py`):** weighted sub-skill counts from recent A-Level exams, the curriculum list, and older exams with time decay. No machine-learning training and no LLM.
 - **Verifier (`src/verifier.py`):** runs LLM-written SymPy code in a separate long-lived subprocess with a restricted builtins/module whitelist and timeouts; rejects empty/ambiguous/non-real answers, out-of-range numeric answers, duplicate choices, and common LaTeX corruption.
-- **Generator (`src/generator.py`):** numbers are chosen by SymPy first and the LLM only writes the wording. Since 2026-12-12 seeds are keyed by **sub-skill**: each of the 59 seed archetypes in `src/sympy_seeds.py` declares the sub-skill(s) it fits, a slot only gets a seed for its own sub-skill (never a same-chapter seed for a different sub-skill), and all 51 sub-skills have at least one seed (`python -m src.pipeline seed-coverage` prints the table; the run log records `gate_seed_archetype` per item and `seed_matched` / `seed_none_for_subskill` per run); failed items get one repair attempt, then the slot may fall back to another sub-skill in the same strand. Seeded items that pass SymPy on the first try with the LLM's own code skip the extra LLM logic audit to save quota. If the LLM's own SymPy code disagrees with its key and the seed's code is swapped in, the item is logged (`seed_code_swap`) and must pass the logic audit.
+- **Generator (`src/generator.py`):** numbers are chosen by SymPy first and the LLM only writes the wording. Since 2026-12-12 seeds are keyed by **sub-skill**: each of the 77 seed archetypes in `src/sympy_seeds.py` declares the sub-skill(s) it fits, a slot only gets a seed for its own sub-skill (never a same-chapter seed for a different sub-skill), and all 51 sub-skills have at least one seed (`python -m src.pipeline seed-coverage` prints the table; the run log records `gate_seed_archetype` per item and `seed_matched` / `seed_none_for_subskill` per run); failed items get one repair attempt, then the slot may fall back to another sub-skill in the same strand. Seeded items that pass SymPy on the first try with the LLM's own code skip the extra LLM logic audit to save quota. If the LLM's own SymPy code disagrees with its key and the seed's code is swapped in, the item is logged (`seed_code_swap`) and must pass the logic audit.
+- **Question diversity (since 2026-12-13, no extra LLM calls):** users reported that questions felt repetitive. Measured cause: the 30-question mock test always used the same 30 sub-skills, 24 of those had only one seed archetype, and 22 archetypes could produce 30 or fewer number sets. Changes: (1) wider number ranges and "ask a different quantity" variants in the seeds (archetypes with ≤ 30 number sets: 22 → 3; median 80 → 335); (2) 18 new archetypes for high-weight sub-skills (59 → 77; every one of the 18 highest-weight sub-skills now has ≥ 2); (3) a cross-run seed memory (`src/seed_memory.py`, file `data/reports/seed_usage.json`) that prefers the archetype used longest ago and a number set not used before (`SEED_MEMORY=0` turns it off); (4) mock tests draw sub-skills inside each strand weighted by predicted probability instead of always the top-ranked ones (`MOCK_SAMPLE_SUBSKILLS=0` restores the fixed set; the backtest and the frozen 2570 forecast still use the fixed ranking); (5) 20 contexts (was 8) and 6 phrasing styles that are not repeated inside one exam, and a seeded slot no longer gets a structure hint that could contradict its seed. `python -m src.pipeline diversity-report` simulates consecutive mock tests offline: the share of questions with the same sub-skill and archetype as the previous exam fell from 89.3% to 23.9% and exact repeated number sets from 4.1% to 0.0% (10 exams, seed 2570). On Streamlit Cloud the memory file lasts only as long as the container. This measures the seeds, not the final Thai wording.
 - **Past-exam lookup (`src/past_exam_lookup.py`, was `src/rag_retriever.py`):** an in-memory index of the parsed past questions, looked up by chapter / sub-skill / difficulty, that feeds 1–2 real examples into the prompt as style references. It is **metadata lookup, not embedding/vector search**. An anti-copy check (`difflib` similarity ≥ 0.60 after masking numbers) rejects questions that copy a reference too closely.
 - **Deduplication (`src/dedup.py`):** Thai character 5-gram Jaccard + SHA-1 to block near-identical questions.
 - **LLM router (`src/llm_router.py`):** Gemini / OpenAI / Anthropic / OpenRouter / Ollama with retry, cooldown on 429/503, and quota counters.
@@ -88,7 +89,8 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 160 tests
+python -m pytest -q         # 188 tests
+python -m src.pipeline diversity-report   # offline repetition check, no API calls
 ```
 
 ### Security Note
@@ -154,6 +156,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 
 | Date | Change |
 | :--- | :--- |
+| 2026-12-13 | Question diversity: wider seed number ranges and question variants, 18 new seed archetypes (59 → 77), cross-run seed memory (`SEED_MEMORY`), weighted sub-skill sampling for mock tests (`MOCK_SAMPLE_SUBSKILLS`), 20 contexts + 6 phrasing styles rotated per exam, no structure hint on seeded slots, `diversity-report` command (same shape as previous exam 89.3% → 23.9%) |
 | 2026-12-12 | SymPy seeds keyed by sub-skill: 59 archetypes (27 new, 32 existing) each declare the sub-skill(s) they fit; slots only get a matching seed (the reported De Moivre slot used to get a conjugate-root seed); all 51 sub-skills covered; `seed-coverage` command, seed-coverage table on the dashboard, `gate_seed_archetype` in run logs; two existing seeds no longer round their stated answer |
 | 2026-12-12 | Seed-code swaps logged (`seed_code_swap`, item column `gate_seed_swap`) and always sent to the fail-closed logic audit; the auditor no longer sees the solution steps and solves the question itself first; optional `AUDIT_PROVIDER` / `AUDIT_MODEL` |
 | 2026-12-05 | "Report a wrong question" box under every result: anonymous, comment scrubbed of contact details, counts public on the dashboard, comment text only behind `DASHBOARD_ADMIN_PASSWORD`, backed up to GitHub (comments only to a private repo) |
@@ -183,8 +186,8 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 | ด้าน | สถานะ |
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
-| ขนาด | ~14,900 บรรทัด (รวมเทสต์) |
-| เทสต์ | 160 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, audit ข้อที่สลับโค้ด seed, การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
+| ขนาด | ~16,000 บรรทัด (รวมเทสต์) |
+| เทสต์ | 188 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, audit ข้อที่สลับโค้ด seed, การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ, ความหลากหลายของโจทย์) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
 | คุณภาพโจทย์ | **ยังไม่เคยวัด** เครื่องมือให้คะแนนพร้อมแล้ว (`eval/RUBRIC.md`) แต่ยังไม่มีคนตรวจ จึงยังไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % |
 | Pilot คุณภาพ | **วางแผนแล้ว ยังไม่ได้ให้คะแนน** ขั้นแรก: โจทย์ AI 20 ข้อ (+ข้อสอบจริง 5 ข้อผสมแบบ blind) ผู้จัดทำตรวจคนเดียว ([ROADMAP.md](ROADMAP.md)) ตัวเลขที่ได้ต้องติดป้าย **"pilot, 1 rater, n=20, 95% CI"** เสมอ เพราะช่วงความเชื่อมั่นกว้างและคนเดียวคำนวณ κ ไม่ได้ เป้าหมายจริงยังเป็นชุด 120 ข้อ ผู้ประเมิน 2–3 คน ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะไม่นับเป็นหลักฐานคุณภาพ |
 | หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และชนะการ "นับความถี่ตรงๆ" แค่นิดเดียว |
@@ -196,7 +199,8 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 
 1. ใช้ LLM แกะ PDF ข้อสอบเก่าเป็น JSON และติดป้าย 51 ทักษะย่อยตามหลักสูตร สสวท. 2560
 2. ถ่วงน้ำหนักความถี่ของทักษะย่อย (ข้อสอบใหม่ให้น้ำหนักมาก ข้อสอบเก่าลดทอนตามเวลา) เพื่อจัดผังข้อสอบ 30 ข้อ (`src/frequency_forecaster.py`)
-3. ให้ SymPy สุ่มตัวเลขก่อน แล้วให้ LLM เขียนโจทย์ภาษาไทย + โค้ด SymPy ตั้งแต่ 2026-12-12 seed ผูกกับ**หัวข้อย่อย** ไม่ใช่แค่บท: seed 59 แบบใน `src/sympy_seeds.py` แต่ละแบบระบุว่าใช้กับหัวข้อย่อยไหน ข้อสอบแต่ละข้อจะได้ seed ที่ตรงหัวข้อย่อยของตัวเองเท่านั้น และหัวข้อย่อยครบทั้ง 51 หัวข้อมี seed อย่างน้อย 1 แบบ ดูตารางได้ด้วย `python -m src.pipeline seed-coverage` หรือใน DASHBOARD → การสร้างโจทย์ ส่วน run log บันทึก `gate_seed_archetype` รายข้อ และ `seed_matched` / `seed_none_for_subskill` รายรอบ
+3. ให้ SymPy สุ่มตัวเลขก่อน แล้วให้ LLM เขียนโจทย์ภาษาไทย + โค้ด SymPy ตั้งแต่ 2026-12-12 seed ผูกกับ**หัวข้อย่อย** ไม่ใช่แค่บท: seed 77 แบบใน `src/sympy_seeds.py` แต่ละแบบระบุว่าใช้กับหัวข้อย่อยไหน ข้อสอบแต่ละข้อจะได้ seed ที่ตรงหัวข้อย่อยของตัวเองเท่านั้น และหัวข้อย่อยครบทั้ง 51 หัวข้อมี seed อย่างน้อย 1 แบบ ดูตารางได้ด้วย `python -m src.pipeline seed-coverage` หรือใน DASHBOARD → การสร้างโจทย์ ส่วน run log บันทึก `gate_seed_archetype` รายข้อ และ `seed_matched` / `seed_none_for_subskill` รายรอบ
+   - **ลดโจทย์ซ้ำ (ตั้งแต่ 2026-12-13 ไม่เพิ่มการเรียก LLM):** มีคนบอกว่าโจทย์ออกแนวซ้ำ สาเหตุที่วัดได้คือชุด 30 ข้อใช้ 30 หัวข้อย่อยเดิมทุกรอบ 24 หัวข้อในนั้นมี seed แค่แบบเดียว และ seed 22 แบบสุ่มตัวเลขได้ไม่เกิน 30 ชุด สิ่งที่แก้: (1) ขยายช่วงตัวเลขและเพิ่ม "ถามคนละอย่าง" ใน seed (แบบที่สุ่มได้ ≤ 30 ชุดเหลือ 3 จาก 22 ค่ากลางจาก 80 เป็น 335 ชุด) (2) เพิ่ม seed ใหม่ 18 แบบให้หัวข้อย่อยที่ออกบ่อย (59 → 77 แบบ หัวข้อย่อย 18 อันดับแรกมีอย่างน้อย 2 แบบทุกหัวข้อ) (3) จำข้ามรอบว่าใช้ seed แบบไหนและตัวเลขชุดไหนไปแล้ว (`src/seed_memory.py` ไฟล์ `data/reports/seed_usage.json`) แล้วเลือกแบบที่ไม่ได้ใช้นานสุดและตัวเลขที่ยังไม่เคยใช้ (ปิดได้ด้วย `SEED_MEMORY=0`) (4) ชุด 30 ข้อสุ่มหัวข้อย่อยในแต่ละ strand ตามน้ำหนักความน่าจะออก แทนการเลือกอันดับต้นตายตัว (`MOCK_SAMPLE_SUBSKILLS=0` กลับไปใช้ชุดตายตัว ส่วน backtest และผลทำนาย 2570 ที่ freeze ไว้ยังใช้อันดับตายตัวเหมือนเดิม) (5) บริบท 20 แบบ (เดิม 8) และสำนวน 6 แบบ ไม่ซ้ำกันในชุดเดียว และข้อที่มี seed จะไม่ได้คำใบ้โครงโจทย์ที่อาจขัดกับ seed อีก วัดได้ด้วย `python -m src.pipeline diversity-report` (จำลองชุดข้อสอบต่อกันโดยไม่เรียก LLM): ข้อที่หัวข้อย่อยและแบบ seed ซ้ำกับชุดก่อนหน้าลดจาก 89.3% เหลือ 23.9% และตัวเลขซ้ำเป๊ะลดจาก 4.1% เหลือ 0.0% (10 ชุด seed 2570) บน Streamlit Cloud ไฟล์ความจำอยู่ได้เท่าอายุ container ตัวเลขนี้วัดที่ seed ไม่ได้วัดสำนวนภาษาไทยสุดท้าย
 4. รันโค้ด SymPy ในโปรเซสแยกเพื่อตรวจว่าเฉลยถูก + ตรวจกฎ (คำตอบว่าง/หลายค่า/จำนวนจินตภาพ/ตัวเลือกซ้ำ/LaTeX พัง) ถ้าไม่ผ่านให้ LLM แก้
 5. ส่งออกเป็นแบบฝึกบนเว็บ หรือ PDF A4
 
@@ -225,7 +229,8 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 python -m pip install -r requirements.txt
 cp .env.example .env
 python -m src.server        # หรือ run_dashboard.bat
-python -m pytest -q
+python -m pytest -q         # 188 tests
+python -m src.pipeline diversity-report   # วัดความซ้ำของโจทย์แบบไม่ใช้ API
 ```
 
 ### แนวทางพัฒนาต่อ
@@ -269,6 +274,7 @@ python -m pytest -q
 
 | วันที่ | เปลี่ยนอะไร |
 | :--- | :--- |
+| 2026-12-13 | ลดโจทย์ซ้ำ: ขยายช่วงตัวเลขและคำถามแบบอื่นใน seed, seed ใหม่ 18 แบบ (59 → 77), จำ seed ข้ามรอบ (`SEED_MEMORY`), สุ่มหัวข้อย่อยตามน้ำหนักในชุด 30 ข้อ (`MOCK_SAMPLE_SUBSKILLS`), บริบท 20 แบบ + สำนวน 6 แบบหมุนในชุด, ไม่ใส่คำใบ้โครงโจทย์ในข้อที่มี seed, คำสั่ง `diversity-report` (ซ้ำกับชุดก่อนหน้า 89.3% → 23.9%) |
 | 2026-12-12 | ผูก seed กับหัวข้อย่อย: seed 59 แบบ (ใหม่ 27 แบบ เดิม 32 แบบ) ระบุหัวข้อย่อยที่ใช้ได้ ข้อสอบได้เฉพาะ seed ที่ตรงหัวข้อย่อย (ข้อเดอมัวร์ที่ถูกรายงานเคยได้ seed รากสังยุค) ครบทั้ง 51 หัวข้อย่อย มีคำสั่ง `seed-coverage` ตารางความครอบคลุมใน dashboard และ `gate_seed_archetype` ใน run log, seed เดิม 2 แบบเลิกปัดเศษคำตอบ |
 | 2026-12-12 | บันทึกทุกครั้งที่สลับโค้ด seed (`seed_code_swap`, คอลัมน์รายข้อ `gate_seed_swap`) และบังคับให้ข้อนั้นผ่าน logic audit แบบ fail-closed, audit ไม่เห็นวิธีทำและต้องแก้โจทย์เองก่อน, ตั้ง `AUDIT_PROVIDER` / `AUDIT_MODEL` ได้ (ไม่บังคับ) |
 | 2026-12-05 | กล่อง "รายงานโจทย์ผิด" ใต้ผลทุกแบบ: ไม่ระบุตัวตน ลบข้อมูลติดต่อออกจากคอมเมนต์ Dashboard แสดงแค่จำนวน คอมเมนต์ดูได้เมื่อใส่ `DASHBOARD_ADMIN_PASSWORD` สำรองขึ้น GitHub (คอมเมนต์ไปเฉพาะ repo private) |
