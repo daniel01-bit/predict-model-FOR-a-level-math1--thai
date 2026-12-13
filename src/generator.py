@@ -175,12 +175,16 @@ def _pick_seed_inner(
 ):
     import sympy as sp
 
+    from src.seed_memory import GLOBAL_SEED_MEMORY, SeedUsageMemory
+
+    memory = GLOBAL_SEED_MEMORY if SeedUsageMemory.enabled() else None
     for _ in range(10):
         s = generate_verified_seed(
             chapter_id,
             difficulty_level=difficulty_level,
             exclude_archetypes=exclude_archetypes,
             sub_skill_id=sub_skill_id,
+            memory=memory,
         )
         if s is None or question_format == QuestionFormat.MCQ_5:
             if s is not None and s.archetype_id and exclude_archetypes is not None:
@@ -351,10 +355,21 @@ def build_slots_for_mode(
     subskill_probs: dict[str, float],
     cross_topic_pairs: dict[str, list[tuple[str, int]]] | None = None,
     seed: int | None = None,
+    sample_subskills: bool | None = None,
 ) -> list[ExamSlot]:
-    """Build target exam slots for QUESTION (1), MINI-TEST (15 diverse), or MOCK-TEST (30 predicted)."""
+    """Build target exam slots for QUESTION (1), MINI-TEST (15 diverse), or MOCK-TEST (30 predicted).
+
+    MOCK-TEST draws its sub-skills weighted by predicted probability (``sample_subskills``, default on; set the
+    env var ``MOCK_SAMPLE_SUBSKILLS=0`` for the fixed top-ranked forecast set).
+    """
     if mode == "mock_test":
-        return allocate_blueprint_slots(subskill_probs, cross_topic_pairs=cross_topic_pairs)
+        if sample_subskills is None:
+            sample_subskills = os.environ.get("MOCK_SAMPLE_SUBSKILLS", "1").strip() not in ("0", "false", "no")
+        return allocate_blueprint_slots(
+            subskill_probs,
+            cross_topic_pairs=cross_topic_pairs,
+            rng=random.Random(seed) if sample_subskills else None,
+        )
 
     rng = random.Random(seed)
     syllabus = load_syllabus()
@@ -434,7 +449,9 @@ def generate_verified_slot(
         exclude_archetypes=used_archetypes,
         sub_skill_id=slot.sub_skill_id,
     )
-    _, diversity_hint = sample_diversity_directive(slot.chapter_id, used_archetypes=used_archetypes)
+    _, diversity_hint = sample_diversity_directive(
+        slot.chapter_id, used_archetypes=used_archetypes, seeded=seed_obj is not None
+    )
     few_shot_block = format_few_shot_block(slot.chapter_id, k=1)
     rag_block, rag_ids, rag_stems = get_past_exam_bank().format_reference_context(
         chapter_id=slot.chapter_id,
@@ -846,7 +863,7 @@ def generate_verified_batch(
         if seed_obj is not None:
             seeded_slots.add(slot.slot_number)
             seed_by_slot[slot.slot_number] = seed_obj
-        _, div_hint = sample_diversity_directive(slot.chapter_id, used_archetypes=batch_used)
+        _, div_hint = sample_diversity_directive(slot.chapter_id, used_archetypes=batch_used, seeded=seed_obj is not None)
         rag_exs = get_past_exam_bank().retrieve_examples(
             chapter_id=slot.chapter_id,
             sub_skill_id=slot.sub_skill_id,

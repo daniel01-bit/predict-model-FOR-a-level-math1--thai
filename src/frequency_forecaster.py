@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -173,8 +174,15 @@ def build_trap_bank(
 def allocate_blueprint_slots(
     subskill_probs: dict[str, float],
     cross_topic_pairs: dict[str, list[tuple[str, int]]] | None = None,
+    rng: random.Random | None = None,
 ) -> list[ExamSlot]:
-    """Allocate exactly 30 A-Level Math 1 exam slots respecting MyTCAS strand bounds."""
+    """Allocate exactly 30 A-Level Math 1 exam slots respecting MyTCAS strand bounds.
+
+    Without ``rng`` the choice is deterministic: the highest-probability sub-skills of each strand (this is the
+    forecast, used by backtests and the frozen 2570 prediction). With ``rng``, sub-skills inside each strand
+    are ordered by a weighted random draw (weight = predicted probability), so likely sub-skills still appear
+    most often but a practice mock test is not the same 30 sub-skills every time.
+    """
     syllabus = load_syllabus()
     cross_topic_pairs = cross_topic_pairs or {}
 
@@ -208,11 +216,19 @@ def allocate_blueprint_slots(
     selected: list[tuple[str, str, str, float]] = []
     for s in syllabus.strands:
         quota = strand_counts[s.id]
-        ranked = sorted(
-            strand_skills[s.id],
-            key=lambda sk: subskill_probs.get(sk, 0.0),
-            reverse=True,
-        )
+        if rng is None:
+            ranked = sorted(
+                strand_skills[s.id],
+                key=lambda sk: subskill_probs.get(sk, 0.0),
+                reverse=True,
+            )
+        else:
+            # Efraimidis-Spirakis weighted order without replacement: key = u ** (1 / w)
+            ranked = sorted(
+                strand_skills[s.id],
+                key=lambda sk: rng.random() ** (1.0 / max(subskill_probs.get(sk, 0.0), 1e-4)),
+                reverse=True,
+            )
         n_chapters_in_strand = len({skill_to_chapter[sk] for sk in ranked})
         # Cap each chapter to at most 3 slots (singleton strands like calculus may use full strand quota)
         max_per_chapter = quota if n_chapters_in_strand <= 1 else 3
