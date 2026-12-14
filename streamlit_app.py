@@ -52,7 +52,7 @@ JOBS_DIR = PROJECT_ROOT / "data" / "reports" / "jobs"
 LEVEL_THEMES = {
     1: {
         "badge": "LEVEL 1 • A-LEVEL",
-        "title": "Level 1 — มาตรฐาน A-Level 61 (สสวท.)",
+        "title": "Level 1 — เท่าข้อสอบจริง A-Level คณิต 1 (รหัสวิชา 61)",
         "desc": "ระดับความยากตรงตามข้อสอบจริง สสวท. (3–4 ดาว) เหมาะสำหรับฝึกจับเวลาและวัดคะแนนจริง",
         "accent": "#84a94d",
         "bright": "#a3c668",
@@ -80,9 +80,9 @@ LEVEL_THEMES = {
 }
 
 MODE_LABELS = {
-    "question": ("QUESTION", "1 ข้อ • Interactive"),
+    "question": ("QUESTION", "1 ข้อ • ตรวจทันที"),
     "mini_test": ("MINI-TEST", "15 ข้อ"),
-    "mock_test": ("MOCK-TEST", "30 ข้อ • A-Level 70"),
+    "mock_test": ("MOCK-TEST", "30 ข้อ • แนวปี 2570"),
 }
 
 # 7 Languages x 3 Greetings = 21 Randomized Greetings (exact parity with web/index.html)
@@ -370,6 +370,7 @@ def _inject_original_css(level: int) -> None:
   /* Pinned Top-Left User Guide Button (exact match to web/index.html .guide-fab) */
   .st-key-open_guide_btn {{
     position: fixed !important;
+    width: auto !important;
     top: 18px !important;
     left: 20px !important;
     z-index: 999 !important;
@@ -395,7 +396,10 @@ def _inject_original_css(level: int) -> None:
   @media (max-width: 1040px) {{
     .st-key-open_guide_btn {{
       position: static !important;
-      margin-bottom: 10px !important;
+    }}
+    .st-key-open_guide_btn button {{
+      padding: 7px 14px !important;
+      white-space: nowrap !important;
     }}
   }}
 
@@ -525,9 +529,9 @@ def _inject_original_css(level: int) -> None:
     white-space: nowrap;
     flex-shrink: 0;
   }}
-  .st-key-pill_question button::after {{ content: "1 ข้อ • Interactive"; }}
+  .st-key-pill_question button::after {{ content: "1 ข้อ • ตรวจทันที"; }}
   .st-key-pill_mini button::after {{ content: "15 ข้อ"; }}
-  .st-key-pill_mock button::after {{ content: "30 ข้อ • A-Level 70"; }}
+  .st-key-pill_mock button::after {{ content: "30 ข้อ • แนวปี 2570"; }}
   .st-key-pill_dash button::after {{ content: "ผลที่บันทึกไว้"; }}
   .st-key-pill_mock button {{
     border-color: rgba(132, 169, 77, 0.40) !important;
@@ -543,7 +547,7 @@ def _inject_original_css(level: int) -> None:
   }}
 
   /* General pill buttons (Difficulty panel, quiz actions, popover) */
-  .stButton > button, div[data-testid="stPopover"] > button {{
+  .stButton button, div[data-testid="stPopover"] > button {{
     border-radius: 999px !important;
     background: rgba(24, 25, 32, 0.90) !important;
     border: 1px solid rgba(255, 255, 255, 0.13) !important;
@@ -552,11 +556,11 @@ def _inject_original_css(level: int) -> None:
     font-weight: 500 !important;
     transition: all 0.18s ease !important;
   }}
-  .stButton > button:hover, div[data-testid="stPopover"] > button:hover {{
+  .stButton button:hover, div[data-testid="stPopover"] > button:hover {{
     border-color: {t['accent']} !important;
     background: rgba(34, 36, 46, 0.96) !important;
   }}
-  .stButton > button[kind="primary"] {{
+  .stButton button[kind="primary"] {{
     border-color: {t['accent']} !important;
     background: {t['accent']}38 !important;
     color: #ffffff !important;
@@ -572,6 +576,8 @@ def _inject_original_css(level: int) -> None:
   }}
   .diff-meta-row {{
     display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
     justify-content: space-between;
     align-items: center;
     margin-bottom: 12px;
@@ -599,11 +605,12 @@ def _inject_original_css(level: int) -> None:
     border: 1px solid rgba(255,255,255,0.07);
     border-radius: 14px;
     padding: 12px 14px;
-    margin-top: 10px;
+    margin-top: 2px;
     font-size: 13px;
     color: #d1d5db;
-    line-height: 1.55;
+    line-height: 1.6;
   }}
+  .diff-desc strong {{ color: #f8fafc; }}
 
   /* Quiz & Result Surface */
   .studio-card {{
@@ -612,6 +619,243 @@ def _inject_original_css(level: int) -> None:
     border-radius: 22px;
     padding: 20px 24px;
     margin-bottom: 14px;
+  }}
+
+  /* ---------- Top bar (guide + model + API keys) ---------- */
+  .st-key-topbar [data-testid="stHorizontalBlock"] {{
+    gap: 10px !important;
+    align-items: center !important;
+  }}
+  .st-key-topbar div[data-testid="stPopover"] > button {{
+    min-height: 40px !important;
+  }}
+  @media (min-width: 1041px) {{
+    /* Desktop: the guide button floats top-left, so its column takes no room. */
+    .st-key-topbar [data-testid="stColumn"]:has(.st-key-open_guide_btn) {{
+      flex: 0 0 0 !important;
+      width: 0 !important;
+      min-width: 0 !important;
+      margin-right: -10px !important;
+    }}
+  }}
+  @media (max-width: 1040px) {{
+    .st-key-topbar [data-testid="stHorizontalBlock"] {{
+      flex-wrap: wrap !important;
+      flex-direction: row !important;
+    }}
+    .st-key-topbar [data-testid="stColumn"] {{
+      min-width: 0 !important;
+    }}
+    .st-key-topbar [data-testid="stColumn"]:nth-child(1) {{
+      order: 1; flex: 0 0 auto !important; width: auto !important;
+    }}
+    .st-key-topbar [data-testid="stColumn"]:nth-child(3) {{
+      order: 2; flex: 1 1 0 !important; width: auto !important;
+    }}
+    .st-key-topbar [data-testid="stColumn"]:nth-child(2) {{
+      order: 3; flex: 1 1 100% !important; width: 100% !important;
+    }}
+    .st-key-open_guide_btn button {{
+      min-height: 40px !important;
+    }}
+  }}
+  .nokey-pill {{
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 40px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(251, 191, 36, 0.08);
+    border: 1px solid rgba(251, 191, 36, 0.32);
+    color: #fde68a;
+    font-size: 13.5px;
+    line-height: 1.35;
+  }}
+  .nokey-dot {{
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #fbbf24; flex-shrink: 0;
+    box-shadow: 0 0 10px rgba(251, 191, 36, 0.7);
+  }}
+  .nokey-note {{
+    margin-top: 12px;
+    padding: 11px 14px;
+    border-radius: 14px;
+    background: rgba(251, 191, 36, 0.07);
+    border: 1px solid rgba(251, 191, 36, 0.28);
+    color: #fde68a;
+    font-size: 13px;
+    line-height: 1.55;
+  }}
+
+  /* ---------- Compact quota HUD on narrow screens ---------- */
+  @media (max-width: 1040px) {{
+    .quota-hud-fixed {{
+      min-width: 0;
+      padding: 8px 14px 7px;
+      border-radius: 14px;
+      backdrop-filter: none;
+    }}
+    .quota-hud-fixed .qh-model {{ display: none; }}
+    .quota-hud-fixed .qh-track {{ height: 4px; margin: 5px 0 4px; }}
+    .quota-hud-fixed .qh-act {{ border-top: none; padding-top: 0; }}
+  }}
+
+  /* ---------- Alerts follow the rounded card language ---------- */
+  div[data-testid="stAlert"] > div {{
+    border-radius: 16px !important;
+  }}
+
+  /* ---------- Ghost "← หน้าหลัก" buttons ---------- */
+  div[class*="st-key-back_from_"] button {{
+    background: transparent !important;
+    border: 1px solid rgba(255, 255, 255, 0.10) !important;
+    color: #d1d5db !important;
+    min-height: 36px !important;
+    padding: 4px 16px !important;
+    font-size: 13.5px !important;
+  }}
+
+  /* ---------- Difficulty picker card ---------- */
+  .st-key-diffcard {{
+    background: rgba(20, 21, 26, 0.94);
+    border: 1px solid {t['accent']}66;
+    border-radius: 24px;
+    padding: 20px 22px 22px !important;
+    margin-bottom: 6px;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.40), 0 0 0 1px rgba(255,255,255,0.02) inset;
+    gap: 12px !important;
+  }}
+  .diff-step {{
+    font-size: 12.5px;
+    color: #9ca3af;
+  }}
+  .st-key-diffcard [data-testid="stButtonGroup"] button {{
+    min-height: 44px !important;
+    border-radius: 999px !important;
+    background: rgba(255, 255, 255, 0.03) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: #d1d5db !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+  }}
+  .st-key-diffcard [data-testid="stButtonGroup"] button[aria-checked="true"] {{
+    background: {t['accent']}2e !important;
+    border-color: {t['accent']} !important;
+    color: #ffffff !important;
+    box-shadow: 0 0 18px {t['aura_mid']} !important;
+  }}
+  .st-key-diffcard [data-testid="stButtonGroup"] > div {{
+    gap: 8px !important;
+    flex-wrap: nowrap !important;
+  }}
+  .st-key-diffcard [data-testid="stButtonGroup"] button {{
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    padding: 6px 8px !important;
+    white-space: nowrap !important;
+  }}
+  .stButton button:disabled {{
+    opacity: 0.45 !important;
+    cursor: not-allowed !important;
+  }}
+
+  /* ---------- Single question card ---------- */
+  .st-key-qcard {{
+    background: rgba(20, 21, 26, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 24px;
+    padding: 20px 22px 18px !important;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.40);
+  }}
+  .st-key-qcard .katex {{ font-size: 1.14em; }}
+  .st-key-qcard [data-testid="stMarkdownContainer"] p {{
+    font-size: 15.5px;
+    line-height: 1.75;
+  }}
+  .q-meta {{
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    margin-bottom: 4px !important;
+    padding-bottom: 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }}
+  .q-chapter {{
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    color: #f3f4f6;
+    font-size: 14.5px;
+  }}
+  .q-format {{
+    font-size: 12.5px;
+    color: #9ca3af;
+  }}
+  .diff-badge {{ white-space: nowrap; }}
+  .q-stars {{ opacity: 0.85; letter-spacing: 0.05em; }}
+
+  /* Answer choices as roomy, tappable rows (>= 44px) */
+  .st-key-qcard div[role="radiogroup"] {{
+    gap: 8px !important;
+    width: 100%;
+    align-items: stretch !important;
+    flex-direction: column !important;
+  }}
+  .st-key-qcard [data-testid="stElementContainer"]:has([data-testid="stRadio"]),
+  .st-key-qcard div[data-testid="stRadio"],
+  .st-key-qcard div[role="radiogroup"] > div {{
+    width: 100% !important;
+  }}
+  .st-key-qcard div[role="radiogroup"] label {{
+    display: flex !important;
+  }}
+  .st-key-qcard div[role="radiogroup"] label {{
+    width: 100%;
+    min-height: 46px;
+    margin: 0 !important;
+    padding: 9px 14px !important;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    align-items: center !important;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }}
+  .st-key-qcard div[role="radiogroup"] label:hover {{
+    border-color: {t['accent']}99;
+  }}
+  .st-key-qcard div[role="radiogroup"] label:has(input:checked) {{
+    border-color: {t['accent']};
+    background: {t['accent']}1f;
+  }}
+  .st-key-qcard div[role="radiogroup"] label:has(input:focus-visible) {{
+    outline: 2px solid {t['bright']};
+    outline-offset: 2px;
+  }}
+  .st-key-qcard [data-testid="stWidgetLabel"] p {{
+    color: #9ca3af !important;
+    font-size: 13px !important;
+  }}
+
+  /* Check / reveal stay side by side on phones too */
+  .st-key-qactions [data-testid="stHorizontalBlock"] {{
+    flex-wrap: nowrap !important;
+    flex-direction: row !important;
+    gap: 10px !important;
+  }}
+  .st-key-qactions [data-testid="stColumn"] {{
+    min-width: 0 !important;
+    width: auto !important;
+    flex: 1 1 0 !important;
+  }}
+  .st-key-qactions button, .st-key-next_question button {{
+    min-height: 44px !important;
+  }}
+  .st-key-qsolution {{
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 16px;
+    padding: 14px 16px 10px !important;
   }}
 
   /* Seamless transparent iframe for auto-rotating multilingual greeting */
@@ -758,7 +1002,7 @@ def _show_user_guide_dialog() -> None:
         st.markdown(
             """
 **1. เลือกโมเดล AI ที่ด้านบน**
-- เมนูด้านบนจะแสดงเฉพาะ AI ที่เชื่อมต่อ API Key แล้ว หากยังไม่มีให้กดปุ่ม **`API Keys`** ด้านขวาเพื่อใส่คีย์ก่อน
+- เมนูด้านบนจะแสดงเฉพาะ AI ที่เชื่อมต่อ API Key แล้ว หากยังไม่มีให้กดปุ่ม **`🔑 ใส่ API Key`** ที่แถบด้านบนเพื่อใส่คีย์ก่อน
 
 **2. เลือกรูปแบบข้อสอบที่ต้องการสร้าง**
 - **QUESTION (1 ข้อ):** สุ่มโจทย์ 1 ข้อ ทำและตรวจคำตอบบนหน้าเว็บทันทีพร้อมเฉลยและจุดหลอก
@@ -766,12 +1010,13 @@ def _show_user_guide_dialog() -> None:
 - **MOCK-TEST (30 ข้อ):** ข้อสอบจำลอง A-Level คณิต 1 ครบ 30 ข้อตาม Blueprint จริงจากโมเดลทำนาย (ปรนัย 25 + อัตนัย 5)
 
 **3. เลือกระดับความยาก (Level 1 – 3)**
-- **Level 1 (สีเขียวมะกอก):** มาตรฐานข้อสอบจริง A-Level 61 (สสวท.)
+- **Level 1 (สีเขียวมะกอก):** เท่าข้อสอบจริง A-Level คณิต 1 (รหัสวิชา 61)
 - **Level 2 (สีม่วง):** ยากขึ้น +50% เน้นบูรณาการข้ามบทและตัวหลอกหลายชั้น
 - **Level 3 (สีแดงเข้ม):** โหดสุด +125% แนวข้อสอบคัดแยกคะแนนระดับท็อป
 
-**4. การตรวจคำตอบด้วย SymPy 100%**
-- ทุกข้อที่ AI สร้างจะถูกส่งเข้า **SymPy Verification Gate** ตรวจคำตอบและเงื่อนไขทางคณิตศาสตร์ก่อนแสดงผล สามารถดูโควตาได้ที่มุมบนขวา
+**4. การตรวจคำตอบด้วยโปรแกรมคำนวณ (SymPy)**
+- ทุกข้อที่ AI สร้างจะถูกส่งให้ **SymPy** คำนวณคำตอบซ้ำและเช็กเงื่อนไขทางคณิตศาสตร์ก่อนแสดงผล
+- ดูโควตาที่เหลือได้ที่กล่องโควตา (มุมขวาบนบนคอม หรือใต้แถบเมนูบนมือถือ) ปุ่ม **สุ่มข้อถัดไป** และ **เริ่มสร้างข้อสอบ** จะใช้โควตา AI
             """
         )
     with tab_api:
@@ -792,6 +1037,59 @@ def _show_user_guide_dialog() -> None:
 2. รันแอปด้วย `ENABLE_OLLAMA=1 streamlit run streamlit_app.py` (ถ้า Ollama ไม่ได้อยู่ที่ `http://localhost:11434` ให้ตั้ง `OLLAMA_BASE_URL` ใน `.env`)
             """
         )
+
+
+_KEY_PREFIXES = {
+    "gemini": ("AIza",),
+    "openai": ("sk-",),
+    "anthropic": ("sk-ant-",),
+    "openrouter": ("sk-or-",),
+}
+
+
+def _key_format_hint(provider_id: str, key: str) -> str | None:
+    """Offline sanity check of a pasted key (no API call, so it costs no quota).
+    Returns a Thai hint when the key does not look like this provider's key, else None.
+    """
+    prefixes = _KEY_PREFIXES.get(provider_id)
+    if not prefixes or not key:
+        return None
+    if " " in key or len(key) < 20:
+        return "คีย์สั้นหรือมีช่องว่างปนอยู่ ลองคัดลอกใหม่ให้ครบทั้งบรรทัด"
+    if not key.startswith(prefixes):
+        return f"คีย์ของผู้ให้บริการนี้ปกติขึ้นต้นด้วย `{prefixes[0]}` ตรวจว่าวางถูกช่องหรือคัดลอกครบไหม"
+    return None
+
+
+def _render_api_key_form(providers: list[dict]) -> None:
+    st.caption("คีย์เก็บไว้ในแท็บนี้เท่านั้น ผู้ใช้คนอื่นมองไม่เห็นและใช้ไม่ได้ ปิดแท็บแล้วหายไป · ดูวิธีขอคีย์ฟรีใน 📖 คู่มือใช้งาน")
+    saved = _session_api_keys()
+    for p in providers:
+        if p["id"] == "ollama":
+            # Never accept a URL from the browser: the server would run code returned by it.
+            continue
+        has_key = bool(saved.get(p["id"]))
+        val = st.text_input(
+            f"{p['label']}" + (" ✓ ใส่แล้ว" if has_key else ""),
+            type="password",
+            placeholder="วาง API Key ที่นี่...",
+            key=f"input_key_{p['id']}",
+        )
+        if st.button(f"บันทึก {p['label']}", key=f"save_key_{p['id']}", use_container_width=True):
+            keys = _session_api_keys()
+            clean = val.strip()
+            if clean:
+                keys[p["id"]] = clean
+                hint = _key_format_hint(p["id"], clean)
+                st.session_state.key_flash = (
+                    ("warn", f"บันทึก {p['label']} แล้ว แต่ {hint}")
+                    if hint
+                    else ("ok", f"บันทึก {p['label']} แล้ว เลือกโหมดด้านล่างได้เลย")
+                )
+            else:
+                keys.pop(p["id"], None)
+                st.session_state.key_flash = ("ok", f"ลบคีย์ {p['label']} ออกแล้ว")
+            st.rerun()
 
 
 def main() -> None:
@@ -829,11 +1127,8 @@ def _render_app() -> None:
     theme = LEVEL_THEMES[level]
     _inject_original_css(level)
 
-    # Pinned Top-Left User Guide Button (opens 2-tab dialog)
-    if st.button("📖 คู่มือใช้งาน", key="open_guide_btn"):
-        _show_user_guide_dialog()
-
-    # Top Bar: Model Selector Pill + API Keys Popover
+    # Top bar: guide (fixed top-left on desktop) + model selector + API Keys popover.
+    # One keyed container so CSS can keep it compact on phones (see .st-key-topbar).
     providers = list_provider_status()
     ready = [p for p in providers if p["configured"]]
     model_options: list[tuple[str, str, str]] = []
@@ -841,43 +1136,39 @@ def _render_app() -> None:
         for m in p["models"]:
             model_options.append((f"{p['label']} — {m}", p["id"], m))
 
-    top_l, top_r = st.columns([3.2, 1.05])
-    with top_l:
-        if model_options:
-            labels = [x[0] for x in model_options]
-            sel_idx = st.selectbox(
-                "โมเดล AI",
-                range(len(labels)),
-                format_func=lambda i: labels[i],
-                label_visibility="collapsed",
-                key="model_selector_idx",
-            )
-            selected_provider, selected_model = model_options[sel_idx][1], model_options[sel_idx][2]
-        else:
-            selected_provider, selected_model = "", ""
-            st.warning("ยังไม่ได้เชื่อมต่อ API Key — กดปุ่ม 'API Keys' ด้านขวา")
-
-    with top_r:
-        with st.popover("API Keys", use_container_width=True):
-            st.caption("ตั้งค่า API Key (เก็บในเซสชันนี้เท่านั้น ผู้ใช้คนอื่นมองไม่เห็นและใช้ไม่ได้ ปิดแท็บแล้วหายไป)")
-            for p in providers:
-                if p["id"] == "ollama":
-                    # Never accept a URL from the browser: the server would run code returned by it.
-                    continue
-                val = st.text_input(
-                    f"{p['label']} ({p['env_var']})",
-                    type="password",
-                    placeholder="วาง API Key ที่นี่...",
-                    key=f"input_key_{p['id']}",
+    with st.container(key="topbar"):
+        col_guide, top_l, top_r = st.columns([1.15, 3.2, 1.05], vertical_alignment="center")
+        with col_guide:
+            if st.button("📖 คู่มือใช้งาน", key="open_guide_btn"):
+                _show_user_guide_dialog()
+        with top_l:
+            if model_options:
+                labels = [x[0] for x in model_options]
+                sel_idx = st.selectbox(
+                    "โมเดล AI",
+                    range(len(labels)),
+                    format_func=lambda i: labels[i],
+                    label_visibility="collapsed",
+                    key="model_selector_idx",
                 )
-                if st.button(f"บันทึก {p['label']}", key=f"save_key_{p['id']}", use_container_width=True):
-                    keys = _session_api_keys()
-                    if val.strip():
-                        keys[p["id"]] = val.strip()
-                    else:
-                        keys.pop(p["id"], None)
-                    st.success(f"บันทึก {p['label']} แล้ว")
-                    st.rerun()
+                selected_provider, selected_model = model_options[sel_idx][1], model_options[sel_idx][2]
+            else:
+                selected_provider, selected_model = "", ""
+                st.markdown(
+                    '<div class="nokey-pill"><span class="nokey-dot"></span>'
+                    "ยังไม่ได้ใส่ API Key · กดปุ่ม 🔑 เพื่อเริ่มใช้งาน</div>",
+                    unsafe_allow_html=True,
+                )
+
+        with top_r:
+            keys_label = "🔑 API Keys" if model_options else "🔑 ใส่ API Key"
+            with st.popover(keys_label, use_container_width=True):
+                _render_api_key_form(providers)
+
+    key_flash = st.session_state.pop("key_flash", None)
+    if key_flash:
+        ok = key_flash[0] == "ok"
+        st.toast(key_flash[1], icon="✅" if ok else "⚠️", duration="short" if ok else "long")
 
     # Pinned Top-Right Real-Time Quota HUD
     if selected_provider and selected_model:
@@ -930,7 +1221,8 @@ def _render_app() -> None:
 
     def _run_generation(mode: str, chosen_level: int) -> None:
         if not selected_provider or not selected_model:
-            st.error("กรุณาใส่ API Key ที่ปุ่ม 'API Keys' ด้านบนก่อนเริ่มสร้างข้อสอบครับ")
+            st.error("ยังไม่ได้ใส่ API Key — กดปุ่ม 🔑 ใส่ API Key ที่แถบด้านบนก่อนครับ")
+            st.button("← กลับไปเลือกใหม่", key="gen_back_nokey")
             return
         st.session_state.checked_single = None
         t_run = LEVEL_THEMES[chosen_level]
@@ -1038,6 +1330,8 @@ def _render_app() -> None:
             st.error(_format_user_friendly_error(exc, selected_provider, selected_model))
             with st.expander("รายละเอียดทางเทคนิค (ส่งให้ผู้พัฒนาเมื่อแจ้งปัญหา)"):
                 st.code(detail, language=None)
+            # Any click reruns the script with the same view, which redraws the previous screen.
+            st.button("← กลับไปหน้าก่อนหน้า", key="gen_back_after_error", type="primary")
 
     # ================= VIEW 1: HOME (Exact 3 Stacked Floating Oval Pills) =================
     if st.session_state.view == "home":
@@ -1063,7 +1357,7 @@ def _render_app() -> None:
             st.rerun()
 
         if st.button(
-            "MOCK-TEST\nข้อสอบจำลอง A-Level 70 จริงจากโมเดลทำนาย (Blueprint ครบ 30 ข้อ)",
+            "MOCK-TEST\nข้อสอบจำลองเต็มชุด 30 ข้อ ตามแนวที่โมเดลทำนายไว้สำหรับปี 2570",
             key="pill_mock",
             use_container_width=True,
         ):
@@ -1085,7 +1379,7 @@ def _render_app() -> None:
     if st.session_state.view == "dashboard":
         from dashboard_page import render_dashboard
 
-        if st.button("← หน้าหลัก", key="dash_back"):
+        if st.button("← หน้าหลัก", key="back_from_dash"):
             st.session_state.view = "home"
             st.rerun()
         render_dashboard()
@@ -1100,37 +1394,46 @@ def _render_app() -> None:
             _render_rotating_greeting(
                 CHALLENGE_GREETINGS, st.session_state.challenge_greeting, height=125
             )
-            st.markdown(
-                f"""
-<div class="diff-card">
-  <div class="diff-meta-row">
-    <span class="diff-chip">{mode_title} • {mode_badge}</span>
-    <span class="diff-badge">{theme['badge']}</span>
-  </div>
-  <div class="diff-desc">
-    <strong style="color:#f8fafc;">{theme['title']}</strong><br/>{theme['desc']}
-  </div>
-</div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-            new_lv = st.select_slider(
-                "ระดับความยาก",
-                options=[1, 2, 3],
-                value=level,
-                format_func=lambda x: {1: "LEVEL 1 • A-Level จริง", 2: "LEVEL 2 • ยาก +50%", 3: "LEVEL 3 • โหด +125%"}[x],
-                label_visibility="collapsed",
-            )
-            if new_lv != level:
-                st.session_state.difficulty_level = new_lv
-                st.rerun()
+            with st.container(key="diffcard"):
+                st.markdown(
+                    f'''<div class="diff-meta-row"><span class="diff-chip">{mode_title} • {mode_badge}</span>'''
+                    '''<span class="diff-step">เลือกระดับความยาก</span></div>''',
+                    unsafe_allow_html=True,
+                )
+                picked = st.segmented_control(
+                    "ระดับความยาก",
+                    options=[1, 2, 3],
+                    default=level,
+                    format_func=lambda x: {1: "Lv.1 จริง", 2: "Lv.2 +50%", 3: "Lv.3 +125%"}[x],
+                    label_visibility="collapsed",
+                    width="stretch",
+                )
+                new_lv = int(picked or level)
+                if new_lv != level:
+                    st.session_state.difficulty_level = new_lv
+                    st.rerun()
+                st.markdown(
+                    f'''<div class="diff-desc"><strong>{theme['title']}</strong><br/>{theme['desc']}</div>''',
+                    unsafe_allow_html=True,
+                )
+                if not selected_provider:
+                    st.markdown(
+                        '<div class="nokey-note">ยังไม่ได้ใส่ API Key จึงยังสร้างข้อสอบไม่ได้ '
+                        "กดปุ่ม <b>🔑 ใส่ API Key</b> ที่แถบด้านบน (ขอคีย์ Gemini ได้ฟรี ดูวิธีใน 📖 คู่มือใช้งาน)</div>",
+                        unsafe_allow_html=True,
+                    )
 
             b1, b2 = st.columns([1, 2])
             with b1:
-                back_clicked = st.button("ย้อนกลับ", use_container_width=True)
+                back_clicked = st.button("← ย้อนกลับ", use_container_width=True)
             with b2:
-                start_clicked = st.button("เริ่มสร้างข้อสอบ", type="primary", use_container_width=True)
+                start_clicked = st.button(
+                    "เริ่มสร้างข้อสอบ",
+                    type="primary",
+                    use_container_width=True,
+                    disabled=not selected_provider,
+                    help="ใช้โควตา AI ของคีย์ที่เลือก",
+                )
 
         if back_clicked:
             st.session_state.view = "home"
@@ -1153,83 +1456,107 @@ def _render_app() -> None:
 
     if res["mode"] == "question" and res["items"]:
         q = res["items"][0]
-        st.markdown(
-            f"""
-<div class="studio-card">
-  <div class="diff-meta-row" style="margin-bottom:0;">
-    <span><strong>{q.get('chapter_th', q['chapter_id'])}</strong> • {"ปรนัย 5 ตัวเลือก" if q['question_format']=='mcq_5' else "เติมคำตอบตัวเลข (Part 2)"}</span>
-    <span class="diff-badge">{res_theme['badge']} • {_render_stars(q.get('difficulty_stars', 3))}</span>
-  </div>
+        if st.button("← หน้าหลัก", key="back_from_question"):
+            st.session_state.view = "home"
+            st.session_state.difficulty_level = 1
+            st.rerun()
+
+        fmt_label = "ปรนัย 5 ตัวเลือก" if q["question_format"] == "mcq_5" else "เติมคำตอบตัวเลข"
+        with st.container(key="qcard"):
+            st.markdown(
+                f"""
+<div class="diff-meta-row q-meta">
+  <span class="q-chapter"><strong>{html.escape(str(q.get('chapter_th', q['chapter_id'])))}</strong><span class="q-format">{fmt_label}</span></span>
+  <span class="diff-badge">{res_theme['badge']} <span class="q-stars">{_render_stars(q.get('difficulty_stars', 3))}</span></span>
 </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        st.markdown(_auto_wrap_bare_latex(q["stem_latex"]))
-
-        if q["question_format"] == "mcq_5":
-            choices = [_auto_wrap_bare_latex(c, is_choice=True) for c in q.get("choices_latex", [])]
-            user_choice = st.radio(
-                "เลือกคำตอบ:",
-                options=list(range(1, len(choices) + 1)),
-                format_func=lambda idx: f"{idx}.  {choices[idx - 1]}",
-                index=None,
-                key="sq_radio_choice",
+                """,
+                unsafe_allow_html=True,
             )
-        else:
-            user_choice = st.text_input("พิมพ์คำตอบตัวเลข (0 – 9999.99):", key="sq_num_input")
+            st.markdown(_auto_wrap_bare_latex(q["stem_latex"]))
 
-        c1, c2, c3, c4 = st.columns([1.4, 1.2, 1.2, 1.1])
-        with c1:
-            if st.button("ตรวจคำตอบ", type="primary", use_container_width=True):
-                if q["question_format"] == "mcq_5":
-                    if user_choice is None:
-                        st.warning("กรุณาเลือกตัวเลือก 1–5 ก่อน")
-                    else:
-                        ok = str(user_choice) == str(q["answer"])
-                        st.session_state.checked_single = ("ok" if ok else "bad", f"ตัวเลือกที่ {q['answer']}")
-                else:
-                    raw = str(user_choice or "").strip().replace(",", "")
-                    if not raw:
-                        st.warning("กรุณาพิมพ์คำตอบตัวเลขก่อน")
-                    else:
-                        try:
-                            ok = abs(float(raw) - float(str(q["answer"]).replace(",", ""))) <= 1e-3
-                        except ValueError:
-                            ok = False
-                        st.session_state.checked_single = ("ok" if ok else "bad", str(q["answer"]))
-        with c2:
-            if st.button("ดูเฉลยเลย", use_container_width=True):
-                lbl = f"ตัวเลือกที่ {q['answer']}" if q["question_format"] == "mcq_5" else str(q["answer"])
-                st.session_state.checked_single = ("info", lbl)
-        with c3:
-            if st.button("สุ่มข้อถัดไป", use_container_width=True):
-                _run_generation("question", res_lv)
-        with c4:
-            if st.button("หน้าหลัก", use_container_width=True):
-                st.session_state.view = "home"
-                st.session_state.difficulty_level = 1
-                st.rerun()
-
-        if st.session_state.checked_single:
-            verdict, ans_lbl = st.session_state.checked_single
-            if verdict == "ok":
-                st.success(f"ถูกต้อง! คำตอบคือ {ans_lbl}")
-            elif verdict == "bad":
-                st.error(f"ยังไม่ถูก — คำตอบที่ถูกคือ {ans_lbl}")
+            if q["question_format"] == "mcq_5":
+                choices = [_auto_wrap_bare_latex(c, is_choice=True) for c in q.get("choices_latex", [])]
+                user_choice = st.radio(
+                    "เลือกคำตอบ",
+                    options=list(range(1, len(choices) + 1)),
+                    format_func=lambda idx: f"{idx}.  {choices[idx - 1]}",
+                    index=None,
+                    key="sq_radio_choice",
+                )
             else:
-                st.info(f"เฉลย: {ans_lbl}")
-            st.markdown(f"**วิธีทำ:** {_auto_wrap_bare_latex(q.get('solution_steps_th', '-'))}")
-            st.caption(f"จุดหลอกที่ต้องระวัง: {q.get('key_trap', '-')} (SymPy verified: {q.get('sympy_computed_answer')})")
+                user_choice = st.text_input("พิมพ์คำตอบเป็นตัวเลข (0 – 9999.99)", key="sq_num_input")
+
+        # Feedback sits right under the answer, above the buttons that produce it.
+        feedback = st.container()
+        need_input_msg = None
+        with st.container(key="qactions"):
+            c1, c2 = st.columns([1.3, 1])
+            with c1:
+                if st.button("ตรวจคำตอบ", type="primary", use_container_width=True):
+                    if q["question_format"] == "mcq_5":
+                        if user_choice is None:
+                            need_input_msg = "เลือกคำตอบ 1 ใน 5 ตัวเลือกก่อน แล้วกดตรวจอีกครั้ง"
+                        else:
+                            ok = str(user_choice) == str(q["answer"])
+                            st.session_state.checked_single = ("ok" if ok else "bad", f"ตัวเลือกที่ {q['answer']}")
+                    else:
+                        raw = str(user_choice or "").strip().replace(",", "")
+                        if not raw:
+                            need_input_msg = "พิมพ์คำตอบเป็นตัวเลขก่อน แล้วกดตรวจอีกครั้ง"
+                        else:
+                            try:
+                                ok = abs(float(raw) - float(str(q["answer"]).replace(",", ""))) <= 1e-3
+                            except ValueError:
+                                ok = False
+                            st.session_state.checked_single = ("ok" if ok else "bad", str(q["answer"]))
+            with c2:
+                if st.button("ดูเฉลย", use_container_width=True):
+                    lbl = f"ตัวเลือกที่ {q['answer']}" if q["question_format"] == "mcq_5" else str(q["answer"])
+                    st.session_state.checked_single = ("info", lbl)
+
+        with feedback:
+            if need_input_msg:
+                st.warning(need_input_msg)
+            if st.session_state.checked_single:
+                verdict, ans_lbl = st.session_state.checked_single
+                if verdict == "ok":
+                    st.success(f"ถูกต้อง! คำตอบคือ {ans_lbl}")
+                elif verdict == "bad":
+                    st.error(f"ยังไม่ถูก — คำตอบที่ถูกคือ {ans_lbl}")
+                else:
+                    st.info(f"เฉลย: {ans_lbl}")
+                with st.container(key="qsolution"):
+                    st.markdown(f"**วิธีทำ:** {_auto_wrap_bare_latex(q.get('solution_steps_th', '-'))}")
+                    trap = q.get("key_trap")
+                    notes = []
+                    if trap:
+                        notes.append(f"จุดหลอกที่ต้องระวัง: {trap}")
+                    if q.get("sympy_computed_answer") not in (None, ""):
+                        notes.append("✓ คำตอบผ่านการคำนวณซ้ำด้วยโปรแกรมแล้ว")
+                    if notes:
+                        st.caption(" · ".join(notes))
+
+        if st.button(
+            "สุ่มข้อถัดไป  ·  ใช้โควตา AI",
+            key="next_question",
+            use_container_width=True,
+            help="สร้างโจทย์ข้อใหม่ด้วย AI ระดับเดิม ใช้โควตาของคีย์ที่เลือก",
+        ):
+            _run_generation("question", res_lv)
         _render_optional_rating_bar(res, label="ให้คะแนนข้อนี้")
         _render_problem_report(res)
         return
 
     # MINI-TEST / MOCK-TEST Result Panel
+    if st.button("← หน้าหลัก", key="back_from_result"):
+        st.session_state.view = "home"
+        st.session_state.difficulty_level = 1
+        st.rerun()
     st.markdown(
         f"""
 <div class="studio-card">
   <div class="diff-meta-row" style="margin-bottom:0;">
-    <strong>{res['mode'].upper().replace('_', '-')} • {len(res['items'])} ข้อ (SymPy-Verified 100%)</strong>
+    <strong>{res['mode'].upper().replace('_', '-')} • {len(res['items'])} ข้อ</strong>
     <span class="diff-badge">{res_theme['badge']}</span>
   </div>
 </div>
@@ -1480,7 +1807,7 @@ def _render_optional_rating_bar(res: dict, label: str = "ให้คะแน�
           background: radial-gradient(circle at 50% 0%, {star_tint}, rgba(19, 20, 26, 0.92) 74%) !important;
           border: 1px solid rgba(255, 255, 255, 0.09) !important;
           border-radius: 28px !important;
-          padding: 18px 20px 14px 20px !important;
+          padding: 18px 20px 18px 20px !important;
           margin: 14px 0 12px 0 !important;
           box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
         }}
@@ -1528,7 +1855,7 @@ def _render_optional_rating_bar(res: dict, label: str = "ให้คะแน�
           font-size: 12px;
           color: #6b7280;
           line-height: 1.6;
-          margin-top: 2px;
+          margin: 2px 0 4px;
         }}
         .rc-foot-done {{
           color: {star_color};
@@ -1575,6 +1902,31 @@ def _render_optional_rating_bar(res: dict, label: str = "ให้คะแน�
         div[class*="st-key-rate_star_"] button:focus {{
           box-shadow: none !important;
           outline: none !important;
+        }}
+        div[class*="st-key-rate_star_"] button:focus-visible {{
+          outline: 2px solid {star_color} !important;
+          outline-offset: 2px !important;
+          border-radius: 10px !important;
+        }}
+        /* Keep the five stars on one row on phones (Streamlit stacks columns under 640px). */
+        div[class*="st-key-rating_card_"] [data-testid="stHorizontalBlock"] {{
+          flex-wrap: nowrap !important;
+          flex-direction: row !important;
+          justify-content: center !important;
+          gap: 4px !important;
+        }}
+        div[class*="st-key-rating_card_"] [data-testid="stColumn"] {{
+          min-width: 0 !important;
+          width: auto !important;
+          flex: 0 0 auto !important;
+        }}
+        div[class*="st-key-rating_card_"] [data-testid="stColumn"]:first-child,
+        div[class*="st-key-rating_card_"] [data-testid="stColumn"]:last-child {{
+          display: none !important;
+        }}
+        div[class*="st-key-rate_star_"] button {{
+          min-width: 44px !important;
+          min-height: 44px !important;
         }}
         </style>
         """,
