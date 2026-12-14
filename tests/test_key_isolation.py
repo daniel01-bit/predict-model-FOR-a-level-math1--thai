@@ -83,8 +83,9 @@ def test_streamlit_sessions_do_not_share_keys(monkeypatch) -> None:
 
     bob = testing.AppTest.from_file(str(APP), default_timeout=60).run()
     assert "user_api_keys" in bob.session_state and bob.session_state["user_api_keys"] == {}
-    # Bob has no configured model, so the "no API key" warning is shown and no key is usable.
-    assert any("API Key" in w.value for w in bob.warning)
+    # Bob has no configured model, so the "no API key" notice is shown and no key is usable.
+    assert any("ยังไม่ได้ใส่ API Key" in m.value for m in bob.markdown)
+    assert not bob.selectbox  # no model to pick until Bob adds his own key
     # No text box for an Ollama URL is rendered on the public app.
     keys = {t.key for t in bob.text_input}
     assert "input_key_ollama" not in keys

@@ -44,13 +44,37 @@ def _table_from_mapping(mapping: dict) -> pd.DataFrame:
 # ----------------------------------------------------------------------------- tabs
 def _tab_overview(runs: pd.DataFrame, items: pd.DataFrame, quality: dict | None, backtest: dict | None) -> None:
     ov = rs.run_overview(runs, items)
+    if runs.empty:
+        st.markdown(
+            '<div class="dash-empty"><div class="dash-empty-title">ยังไม่มีการสร้างโจทย์บนเซิร์ฟเวอร์นี้</div>'
+            "ตัวเลขสถิติจะขึ้นที่นี่หลังสร้างข้อสอบครั้งแรก "
+            "หรืออัปโหลดไฟล์ run log (.jsonl) ในแท็บ \"การสร้างโจทย์\"</div>",
+            unsafe_allow_html=True,
+        )
+        if st.button("ไปสร้างข้อสอบ", type="primary", key="dash_empty_go"):
+            st.session_state.view = "home"
+            st.rerun()
+    else:
+        _overview_metrics(runs, ov)
+    _overview_sections(quality, backtest)
+
+
+def _yes_no(val) -> str:
+    if val is True:
+        return "✓ ใช่"
+    if val is False:
+        return "✗ ไม่"
+    return str(val)
+
+
+def _overview_metrics(runs: pd.DataFrame, ov: dict) -> None:
     c1, c2, c3 = st.columns(3)
     c1.metric("รอบที่สร้างโจทย์", ov.get("runs", 0), help="จำนวน run ทั้งหมดที่บันทึกไว้ (รวมที่ล้มเหลว)")
     c2.metric("โจทย์ที่ผ่านทุกด่าน", ov.get("questions", 0))
     c3.metric("ผ่านตั้งแต่รอบแรก", _pct(ov.get("first_try_pass_rate")))
     c4, c5, c6 = st.columns(3)
     c4.metric("วินาที / ข้อ", ov.get("seconds_per_item", "—"))
-    c5.metric("เรียก LLM / ข้อ", ov.get("llm_calls_per_item", "—"))
+    c5.metric("เรียก AI / ข้อ", ov.get("llm_calls_per_item", "—"))
     c6.metric("รอบที่ล้มเหลว", ov.get("runs_failed", 0))
 
     if not runs.empty and "status" in runs.columns and "error" in runs.columns:
@@ -59,6 +83,8 @@ def _tab_overview(runs: pd.DataFrame, items: pd.DataFrame, quality: dict | None,
             last = failed.iloc[-1]
             st.warning(f"error ล่าสุด ({str(last.get('started_at'))[:16]}): {last.get('error', '')}")
 
+
+def _overview_sections(quality: dict | None, backtest: dict | None) -> None:
     st.markdown("**คุณภาพโจทย์ (คนตรวจ)**")
     gen = (quality or {}).get("by_source", {}).get("generated")
     if gen:
@@ -92,9 +118,9 @@ def _tab_overview(runs: pd.DataFrame, items: pd.DataFrame, quality: dict | None,
             st.info(f"ปี {y}: ล็อกคำทำนายไว้แล้วเมื่อ {b['frozen']['frozen_at'][:10]} รอผลสอบจริง")
     if backtest:
         st.caption(
-            f"Backtest: โมเดลที่ดีที่สุด `{backtest.get('winner_mode')}` · "
-            f"ชนะ baseline สุ่ม: {backtest.get('beats_naive_baseline')} · "
-            f"ชนะทุก baseline: {backtest.get('beats_all_baselines', 'ยังไม่ได้รันเวอร์ชันใหม่')}"
+            f"ทดสอบย้อนหลัง (backtest): โมเดลที่ดีที่สุด `{backtest.get('winner_mode')}` · "
+            f"ทายแม่นกว่าการสุ่ม: {_yes_no(backtest.get('beats_naive_baseline'))} · "
+            f"แม่นกว่าทุกวิธีเทียบ: {_yes_no(backtest.get('beats_all_baselines', 'ยังไม่ได้รันเวอร์ชันใหม่'))}"
         )
 
 
@@ -518,6 +544,26 @@ def _tab_problem_reports() -> None:
 
 
 def render_dashboard() -> None:
+    st.markdown(
+        """
+<style>
+  .dash-empty {
+    background: rgba(20, 21, 26, 0.94);
+    border: 1px dashed rgba(255, 255, 255, 0.16);
+    border-radius: 20px;
+    padding: 20px 22px;
+    margin: 8px 0 12px;
+    color: #9ca3af;
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+  .dash-empty-title { color: #f3f4f6; font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+  div[data-testid="stTabs"] [role="tablist"] { gap: 4px; }
+  [data-testid="stHeading"] h2 { font-size: clamp(22px, 6vw, 30px) !important; }
+</style>
+        """,
+        unsafe_allow_html=True,
+    )
     st.markdown("## Dashboard ผลที่บันทึกไว้")
     uploads = st.session_state.get("dash_run_uploads") or []
     runs, items = rs.load_run_logs(extra_files=uploads)
