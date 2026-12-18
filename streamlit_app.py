@@ -26,7 +26,7 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
-from src.backtest import load_jsonl_dataset
+from src.backtest import load_forecast_questions
 from src import run_log
 from src.generator import build_slots_for_mode, generate_mock_exam
 from src.llm_router import (
@@ -209,13 +209,13 @@ def _session_api_keys() -> dict[str, str]:
 @st.cache_resource(show_spinner=False)
 def _load_forecast_context(target_year_be: int = 2570):
     parsed_paths = sorted(PARSED_DIR.glob("*.jsonl"))
-    questions = load_jsonl_dataset(parsed_paths) if parsed_paths else []
+    questions, with_text = load_forecast_questions(parsed_paths)
     probs = predict_subskill_distribution(
         questions, target_year_be=target_year_be, mode="model_c_full_3tier"
     )
     cross_pairs = compute_cross_topic_pairs(questions, target_year_be=target_year_be)
-    traps = build_trap_bank(questions, target_year_be=target_year_be)
-    historical_stems = [q.stem_latex for q in questions]
+    traps = build_trap_bank(with_text, target_year_be=target_year_be)
+    historical_stems = [q.stem_latex for q in with_text]
     return probs, cross_pairs, traps, historical_stems
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +35,86 @@ class ModelHyperparams:
     tier3_time_decay: float = 0.05          # Empirically tuned via 4-year A-Level walk-forward backtest (2566-2569)
     tier3_base_weight: float = 0.25         # Optimal Tier 3 scale (Brier=0.213, ChHits=25.5/30)
     smoothing_alpha: float = 0.10           # Laplace smoothing to prevent zero probabilities
+    tier2_time_decay: float = 0.0           # IPST textbook exercises: no year decay by default (same 2560 books)
+    # Tier 3 sources are not all equally close to A-Level Math 1. Each Tier 3 item's year weight is multiplied by
+    # its source kind (see `source_kind_of`). The kinds already in the data keep 1.0 so the backtest is unchanged;
+    # O-NET / other in-curriculum exams start lower until a backtest with real items says otherwise.
+    tier3_kind_weights: tuple[tuple[str, float], ...] = (
+        ("pat1", 1.0),
+        ("saman", 1.0),
+        ("compilation", 1.0),
+        ("onet", 0.5),
+        ("other_exam", 0.5),
+    )
+
+    def kind_weight(self, kind: str) -> float:
+        return dict(self.tier3_kind_weights).get(kind, 1.0)
+
+
+# Order matters: the first pattern that matches the source name wins.
+_SOURCE_KIND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("alevel", re.compile(r"a[\s\-]?level|คณิตศาสตร์ประยุกต์\s*1", re.I)),
+    ("pat1", re.compile(r"pat\s*1", re.I)),
+    ("saman", re.compile(r"วิชาสามัญ|9\s*วิชา|saman", re.I)),
+    ("onet", re.compile(r"o[\s\-]?net", re.I)),
+    ("ipst", re.compile(r"สสวท|ipst|หนังสือเรียน|แบบฝึกหัด", re.I)),
+    ("other_exam", re.compile(r"โควตา|quota|ent(rance)?\b|เอ็นท์|anet|สอวน|posn|กสพท", re.I)),
+)
+
+
+def source_kind_of(q: ExamQuestion) -> str:
+    """Classify an item's source from its name: alevel, pat1, saman, onet, ipst, other_exam or compilation.
+
+    `compilation` = topic collections (e.g. "ตะลุยโจทย์ ...", "เซต 2564-2567") whose items are past PAT1/Saman papers.
+    """
+    name = q.source_name or ""
+    for kind, pat in _SOURCE_KIND_PATTERNS:
+        if pat.search(name):
+            return kind
+    return "compilation"
+
+
+def year_weight(
+    tier: DatasetTier,
+    year_be: int | None,
+    target_year_be: int,
+    params: ModelHyperparams = ModelHyperparams(),
+    kind: str = "compilation",
+) -> float:
+    """Weight one past item gets by its exam year: newer years count more, older years taper off smoothly.
+
+    Tier 1 (real A-Level / Saman): exp(-tier1_recency_decay * (age - 1)), so last year's paper = 1.0.
+    Tier 2 (IPST exercises): tier2_exercise_weight-scaled elsewhere; year decay tier2_time_decay (default 0).
+    Tier 3 (PAT1 / Saman / O-NET / other): tier3_base_weight * kind weight * exp(-tier3_time_decay * age).
+    An item with no year is treated as 10 years old.
+    """
+    year = year_be if year_be is not None else target_year_be - 10
+    age = max(1, target_year_be - year)
+    if tier == DatasetTier.TIER_1_TARGET:
+        return math.exp(-params.tier1_recency_decay * (age - 1))
+    if tier == DatasetTier.TIER_2_IPST:
+        return math.exp(-params.tier2_time_decay * (age - 1))
+    return params.tier3_base_weight * params.kind_weight(kind) * math.exp(-params.tier3_time_decay * age)
+
+
+def year_weight_table(
+    target_year_be: int,
+    years_back: int = 15,
+    params: ModelHyperparams = ModelHyperparams(),
+) -> list[dict]:
+    """Rows of {year_be, tier1, tier3_pat1, tier3_onet} for showing the taper in reports / README."""
+    rows = []
+    for age in range(1, years_back + 1):
+        yr = target_year_be - age
+        rows.append(
+            {
+                "year_be": yr,
+                "tier1": round(year_weight(DatasetTier.TIER_1_TARGET, yr, target_year_be, params), 3),
+                "tier3_pat1": round(year_weight(DatasetTier.TIER_3_LEGACY, yr, target_year_be, params, "pat1"), 3),
+                "tier3_onet": round(year_weight(DatasetTier.TIER_3_LEGACY, yr, target_year_be, params, "onet"), 3),
+            }
+        )
+    return rows
 
 
 @dataclass(frozen=True)
@@ -89,8 +170,7 @@ def predict_subskill_distribution(
 
     for q in tier1_qs:
         assert q.exam_year_be is not None
-        age = max(1, target_year_be - q.exam_year_be)
-        w = math.exp(-params.tier1_recency_decay * (age - 1))
+        w = year_weight(DatasetTier.TIER_1_TARGET, q.exam_year_be, target_year_be, params)
         per_skill = w / len(q.sub_skills)
         for sk in q.sub_skills:
             scores[sk] += per_skill
@@ -112,7 +192,11 @@ def predict_subskill_distribution(
 
         # Parsed Tier 2 IPST textbook exercises (if ingested)
         if tier2_qs:
-            t2_counts = Counter(sk for q in tier2_qs for sk in q.sub_skills)
+            t2_counts: Counter[str] = Counter()
+            for q in tier2_qs:
+                w2 = year_weight(DatasetTier.TIER_2_IPST, q.exam_year_be, target_year_be, params)
+                for sk in q.sub_skills:
+                    t2_counts[sk] += w2
             max_t2 = max(t2_counts.values(), default=1)
             for sk, cnt in t2_counts.items():
                 scores[sk] += params.tier2_exercise_weight * (cnt / max_t2)
@@ -120,9 +204,7 @@ def predict_subskill_distribution(
     # --- Tier 3: Legacy Saman 55-63 & Ent (Syllabus-2560 filtered + Time-Decay) ---
     if mode == "model_c_full_3tier" and tier3_qs:
         for q in tier3_qs:
-            year = q.exam_year_be or (target_year_be - 10)
-            age = max(1, target_year_be - year)
-            w = params.tier3_base_weight * math.exp(-params.tier3_time_decay * age)
+            w = year_weight(DatasetTier.TIER_3_LEGACY, q.exam_year_be, target_year_be, params, source_kind_of(q))
             per_skill = w / len(q.sub_skills)
             for sk in q.sub_skills:
                 scores[sk] += per_skill
