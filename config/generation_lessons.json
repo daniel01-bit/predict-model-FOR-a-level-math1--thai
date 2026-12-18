@@ -1,0 +1,4 @@
+{
+  "_doc": "Maintained by a person. Lessons come only from FAILED drafts (python -m src.pipeline failure-report / lesson-candidates). Fields: id, scope (global | chapter | sub_skill | seed_archetype), target, rule (Thai, starts with ห้าม… or ต้อง…), evidence {category, count, failure_ids}, added (YYYY-MM-DD), status (active | retired). The generator adds at most 3 matching lessons per slot (at most 2 global, narrower scopes first). See README 'Lessons from failed questions'.",
+  "lessons": []
+}

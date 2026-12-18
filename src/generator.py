@@ -15,6 +15,7 @@ from typing import Callable, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from src import failure_log, run_log
+from src import lessons as lessons_mod
 from src.dedup import GLOBAL_STEM_REGISTRY
 from src.diversity import format_few_shot_block, sample_diversity_directive
 from src.past_exam_lookup import get_past_exam_bank, is_too_similar_to_reference
@@ -93,7 +94,7 @@ DIFFICULTY_LEVEL_PROFILES: dict[int, dict] = {
 
 
 # Bump this whenever a generation/audit prompt changes, so run logs can compare prompt versions.
-PROMPT_VERSION = "2026-12-18.2"  # plan B step 2: audit prompt asks for computed_answer
+PROMPT_VERSION = "2026-12-18.2"  # plan B step 2: audit prompt asks for computed_answer (lessons are tracked by lessons_hash)
 
 
 def audit_fail_open() -> bool:
@@ -310,7 +311,10 @@ def _bump_seed_check(chk, slot: ExamSlot | None = None, draft=None, seed=None) -
 
 
 def _record_failure(slot: ExamSlot, category: str, reason: str, draft=None, seed=None, stage: str = "") -> None:
+    arch = getattr(seed, "archetype_id", "") or ""
+    applied = [l.id for l in lessons_mod.lessons_for(slot.chapter_id, slot.sub_skill_id, arch)]
     failure_log.record_failure(
+        lessons=applied,
         category=category,
         reason=reason,
         chapter=slot.chapter_id,
@@ -685,6 +689,9 @@ def generate_verified_slot(
     if seed_obj is None and not llm_code_allowed():
         raise _no_seed_error(slot)
     ctx = _lookup_curriculum_context(slot.chapter_id, slot.sub_skill_id)
+    slot_lessons = lessons_mod.lessons_for(
+        slot.chapter_id, slot.sub_skill_id, getattr(seed_obj, "archetype_id", "") or ""
+    )
     _, diversity_hint = sample_diversity_directive(
         slot.chapter_id, used_archetypes=used_archetypes, seeded=seed_obj is not None
     )
@@ -771,7 +778,7 @@ def generate_verified_slot(
 {rule_5}
 6. ประเมินระดับความยากเป็น `difficulty_stars` ตั้งแต่ 1 ถึง 5 ดาว (1=พื้นฐานมาก, 2=ค่อนข้างง่าย, 3=มาตรฐาน A-Level, 4=ยาก/บูรณาการ, 5=ยากมาก/คัดแยกคะแนน)
 {rule_7}
-{_style_guide_prompt_block(slot.question_format)}
+{_style_guide_prompt_block(slot.question_format)}{lessons_mod.prompt_block(slot_lessons)}
 """
 
     last_error = ""
@@ -938,6 +945,7 @@ def generate_verified_slot(
                         "seeded": seed_obj is not None,
                         "seed_archetype": seed_obj.archetype_id if seed_obj is not None else "",
                         "answer_source": "seed" if seed_obj is not None else "llm_code",
+                        "lessons": [l.id for l in slot_lessons],
                     },
                 )
             run_log.bump("audit_reject")
@@ -1093,6 +1101,7 @@ def _draft_batch(
     batch_rag_ids: set[str] = set()
     rag_stems_by_slot: dict[int, list[str]] = {}
     resolved_slots: list[ExamSlot] = []
+    lessons_by_slot: dict[int, list[str]] = {}
     for idx, slot in enumerate(batch_slots, start=1):
         slot, seed_obj = _resolve_seed(slot, difficulty_level, batch_used)
         if seed_obj is None and not llm_code_allowed():
@@ -1133,10 +1142,12 @@ def _draft_batch(
             if seed_obj
             else " | ไม่มี SymPy-Seed: ต้องเขียน sympy_code เอง"
         )
+        slot_lessons = lessons_mod.lessons_for(slot.chapter_id, slot.sub_skill_id, getattr(seed_obj, "archetype_id", "") or "")
+        lessons_by_slot[slot.slot_number] = [l.id for l in slot_lessons]
         spec_blocks.append(
             f"{idx}) ข้อที่ {slot.slot_number} | บท: {ctx['chapter_th']} ({slot.chapter_id}) | ทักษะ: {slot.sub_skill_id} "
             f"| บทเสริม: {slot.secondary_chapter or '-'} | รูปแบบ: {fmt_desc} | จุดหลอก: {', '.join(traps[:2])} "
-            f"| {div_hint} | กฎลอจิกบทนี้: {_chapter_guard_hint(slot.chapter_id)}{seed_hint}{rag_hint}"
+            f"| {div_hint} | กฎลอจิกบทนี้: {_chapter_guard_hint(slot.chapter_id)}{seed_hint}{rag_hint}{lessons_mod.inline_hint(slot_lessons)}"
         )
 
     batch_slots = resolved_slots
@@ -1272,6 +1283,7 @@ def _draft_batch(
         passed=sympy_passed,
         seen_stems=batch_seen_stems,
         used_archetypes=batch_used,
+        lessons_by_slot=lessons_by_slot,
     )
 
 
@@ -1283,6 +1295,7 @@ class _BatchDraft:
     passed: list  # (slot, draft, VerificationResult) that passed the code gates, not audited yet
     seen_stems: list
     used_archetypes: set
+    lessons_by_slot: dict = dataclasses.field(default_factory=dict)
 
 
 def _expected_answer(bd: _BatchDraft, slot: ExamSlot, ver) -> str | None:
@@ -1323,6 +1336,7 @@ def _accept_audited(
                     "seeded": seed is not None,
                     "seed_archetype": getattr(seed, "archetype_id", ""),
                     "answer_source": "seed" if seed is not None else "llm_code",
+                    "lessons": bd.lessons_by_slot.get(slot.slot_number, []),
                 },
             )
         else:
@@ -1450,7 +1464,10 @@ def generate_mock_exam(
     """Generate and verify a mock exam, and record the run in ``results/runs/`` (see src/run_log.py)."""
     run_id = run_log.new_run_id()
     started = time.time()
+    active_lessons = [l for l in lessons_mod.load_lessons() if l.status == "active"]
     meta = {
+        "lessons_hash": lessons_mod.lessons_hash(active_lessons),
+        "lessons_active": len(active_lessons),
         "provider": provider,
         "model": model_name,
         "difficulty_level": difficulty_level,
@@ -1460,7 +1477,7 @@ def generate_mock_exam(
         "use_pool": use_pool,
         **(run_meta or {}),
     }
-    with run_log.track_run() as stats, failure_log.failure_context(
+    with run_log.track_run() as stats, lessons_mod.use_lessons(active_lessons), failure_log.failure_context(
         mode=meta.get("mode", ""), model=f"{provider}:{model_name}", prompt_version=PROMPT_VERSION,
         lessons_hash=meta.get("lessons_hash", ""),
     ):

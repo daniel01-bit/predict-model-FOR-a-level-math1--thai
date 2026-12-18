@@ -230,6 +230,29 @@ def cmd_failure_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_lesson_candidates(args: argparse.Namespace) -> int:
+    """Draft lesson suggestions for a person to read; never edits config/generation_lessons.json."""
+    from src.call_report import _read_runs
+    from src.failure_log import load_failures
+    from src.lessons import lesson_candidates, load_lessons, render_candidates_markdown, retire_suggestions
+    from src.run_log import results_dir, runs_dir
+
+    failures = load_failures(Path(args.dir) if args.dir else None)
+    _, items = _read_runs(Path(args.runs_dir) if args.runs_dir else runs_dir())
+    cands = lesson_candidates(failures, min_count=args.min_count)
+    retire = retire_suggestions(load_lessons(Path(args.lessons) if args.lessons else None), failures, items)
+    md = render_candidates_markdown(cands, retire)
+    out = Path(args.out) if args.out else results_dir() / "lesson_candidates.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(md, encoding="utf-8")
+    out.with_suffix(".json").write_text(
+        json.dumps({"candidates": cands, "retire": retire}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print(md)
+    print(f"Draft written to {out} (config/generation_lessons.json was not changed)")
+    return 0
+
+
 def cmd_diversity_report(args: argparse.Namespace) -> int:
     from src.diversity_report import diversity_report
 
@@ -401,6 +424,14 @@ def main(argv: list[str] | None = None) -> int:
     p_fr.add_argument("--top", type=int, default=10)
     p_fr.add_argument("--json", default="", help="Also write the numbers to this JSON file")
     p_fr.set_defaults(func=cmd_failure_report)
+
+    p_lc = sub.add_parser("lesson-candidates", help="Draft lessons from failure records (never edits the lessons file)")
+    p_lc.add_argument("--dir", default="", help="Folder of failure records (default: results/failures)")
+    p_lc.add_argument("--runs-dir", default="", help="Run logs, for the keep/retire check (default: results/runs)")
+    p_lc.add_argument("--lessons", default="", help="Lessons file (default: config/generation_lessons.json)")
+    p_lc.add_argument("--min-count", type=int, default=3)
+    p_lc.add_argument("--out", default="", help="Draft file (default: results/lesson_candidates.md, plus .json)")
+    p_lc.set_defaults(func=cmd_lesson_candidates)
 
     p_ex = sub.add_parser("log-experiment", help="Append one row to results/experiments.csv")
     p_ex.add_argument("--change", required=True)

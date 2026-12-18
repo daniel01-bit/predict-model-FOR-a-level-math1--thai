@@ -116,6 +116,7 @@ def make_record(
     seed_archetype: str = "",
     stem: str = "",
     stage: str = "",
+    lessons: list[str] | None = None,
 ) -> dict:
     ctx = _CTX.get() or {}
     cat = category if category in CATEGORIES else "OTHER"
@@ -132,6 +133,7 @@ def make_record(
         "model": str(ctx.get("model", "")),
         "prompt_version": str(ctx.get("prompt_version", "")),
         "lessons_hash": str(ctx.get("lessons_hash", "")),
+        "lessons": list(lessons or []),
         "stem": re.sub(r"\s+", " ", str(stem or "")).strip()[:STEM_CHARS],
     }
 
