@@ -640,7 +640,7 @@ def generate_structured_json(
 ) -> T:
     """Generate and validate a Pydantic-structured response from any configured provider."""
     check_cancelled(cancel_event)
-    run_log.bump("llm_calls")
+    run_log.record_llm_call(provider, model)
     if provider == "ollama" and not is_ollama_allowed():
         raise RuntimeError("Ollama is disabled on this deployment.")
     if provider == "gemini":

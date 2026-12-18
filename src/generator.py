@@ -268,16 +268,17 @@ def audit_math_logic_batch(
             f"กำลังตรวจตรรกะภาษาไทย ({len(candidates)} ข้อ)",
             f"ให้ {model_name} ตรวจเช็กเงื่อนไขโจทย์และตัวเลือก",
         )
-        res = generate_structured_json(
-            provider=provider,
-            model=model_name,
-            prompt=audit_prompt,
-            schema_cls=LogicAuditBatch,
-            temperature=0.0,
-            timeout_seconds=25.0,
-            thinking_budget=64,
-            cancel_event=cancel_event,
-        )
+        with run_log.llm_role("audit"):
+            res = generate_structured_json(
+                provider=provider,
+                model=model_name,
+                prompt=audit_prompt,
+                schema_cls=LogicAuditBatch,
+                temperature=0.0,
+                timeout_seconds=25.0,
+                thinking_budget=64,
+                cancel_event=cancel_event,
+            )
         return {a.slot_number: (a.logically_valid, a.issue) for a in res.audits}
     except JobCancelledError:
         raise
@@ -436,6 +437,7 @@ def generate_verified_slot(
     difficulty_level: int = 1,
     session_stems: list[str] | None = None,
     used_rag_ids: set[str] | None = None,
+    call_role: str = "generate",
 ) -> dict:
     """Generate a single original IPST-style A-Level 70 question and verify it with SymPy."""
     check_cancelled(cancel_event)
@@ -565,8 +567,8 @@ def generate_verified_slot(
         else:
             retry_hint = ""
         try:
-            draft = _sanitize_draft(
-                generate_structured_json(
+            with run_log.llm_role(call_role if attempt == 0 else "repair"):
+                raw = generate_structured_json(
                     provider=provider,
                     model=model_name,
                     prompt=prompt + retry_hint,
@@ -575,7 +577,7 @@ def generate_verified_slot(
                     thinking_budget=diff_prof["thinking_budget"] if attempt == 0 else min(384, max(256, diff_prof["thinking_budget"])),
                     cancel_event=cancel_event,
                 )
-            )
+            draft = _sanitize_draft(raw)
         except JobCancelledError:
             raise
         except ValidationError as val_exc:
@@ -752,6 +754,7 @@ def generate_verified_slot(
                         max_retries=2,
                         _allow_fallback=False,
                         cancel_event=cancel_event,
+                        call_role="repair",
                     )
 
     raise RuntimeError(
@@ -915,16 +918,17 @@ def generate_verified_batch(
             f"[gen-batch] slots={[s.slot_number for s in batch_slots]} provider={provider}:{model_name} (1 call for {len(batch_slots)} Qs)...",
             flush=True,
         )
-        batch_draft = generate_structured_json(
-            provider=provider,
-            model=model_name,
-            prompt=prompt,
-            schema_cls=GeneratedBatchDraft,
-            temperature=0.4,
-            timeout_seconds=90.0 if difficulty_level == 1 else 115.0,
-            thinking_budget=diff_prof["thinking_budget"],
-            cancel_event=cancel_event,
-        )
+        with run_log.llm_role("generate"):
+            batch_draft = generate_structured_json(
+                provider=provider,
+                model=model_name,
+                prompt=prompt,
+                schema_cls=GeneratedBatchDraft,
+                temperature=0.4,
+                timeout_seconds=90.0 if difficulty_level == 1 else 115.0,
+                thinking_budget=diff_prof["thinking_budget"],
+                cancel_event=cancel_event,
+            )
         check_cancelled(cancel_event)
         set_ai_activity(
             "working",
@@ -1066,6 +1070,7 @@ def generate_verified_batch(
                 used_archetypes=batch_used,
                 difficulty_level=difficulty_level,
                 session_stems=batch_seen_stems,
+                call_role="repair",
             )
             verified_by_slot[slot.slot_number] = rep_item
             batch_seen_stems.append(rep_item.get("stem_latex", ""))
@@ -1086,6 +1091,7 @@ def generate_verified_batch(
                     batch_used,
                     difficulty_level,
                     batch_seen_stems,
+                    call_role="repair",
                 ): slot
                 for slot in missing_slots
             }

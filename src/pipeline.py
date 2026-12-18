@@ -196,6 +196,19 @@ def cmd_log_experiment(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_call_report(args: argparse.Namespace) -> int:
+    from src.call_report import call_report, render_markdown
+
+    report = call_report(Path(args.dir) if args.dir else None, group_by=args.group_by or None)
+    print(render_markdown(report))
+    if args.json:
+        out = Path(args.json)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"Saved {out}")
+    return 0
+
+
 def cmd_diversity_report(args: argparse.Namespace) -> int:
     from src.diversity_report import diversity_report
 
@@ -353,6 +366,12 @@ def main(argv: list[str] | None = None) -> int:
     p_dv.add_argument("--exams", type=int, default=10)
     p_dv.add_argument("--seed", type=int, default=2570)
     p_dv.set_defaults(func=cmd_diversity_report)
+
+    p_cr = sub.add_parser("call-report", help="LLM calls per run by model/role, gate failure rates, time per run")
+    p_cr.add_argument("--dir", default="", help="Folder of run logs (default: results/runs)")
+    p_cr.add_argument("--group-by", default="prompt_version", help="Run field to split by ('' for none)")
+    p_cr.add_argument("--json", default="", help="Also write the numbers to this JSON file")
+    p_cr.set_defaults(func=cmd_call_report)
 
     p_ex = sub.add_parser("log-experiment", help="Append one row to results/experiments.csv")
     p_ex.add_argument("--change", required=True)

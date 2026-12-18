@@ -20,7 +20,7 @@
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
 | Size | ~16,000 lines of Python (including tests) |
-| Tests | 197 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-swap audit, sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels), question diversity (seed number ranges, cross-run seed memory, sub-skill sampling), year weighting and source kinds; no test measures question quality |
+| Tests | 200 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-swap audit, sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels), question diversity (seed number ranges, cross-run seed memory, sub-skill sampling), year weighting and source kinds, LLM call report; no test measures question quality |
 | Question quality | **Not measured yet.** The rating tools are ready (`eval/RUBRIC.md`, `eval-sheet`, `eval-report`), but no human ratings have been collected, so no figure exists for how many generated questions are correct, clear, or on-level |
 | Quality pilot | **Planned, not rated yet.** First step: 20 generated questions (+5 real past-exam questions mixed in blind) rated by the author alone ([ROADMAP.md](ROADMAP.md), Phase 1 step 0). Any figure from it will be labeled **"pilot, 1 rater, n=20, 95% CI"**: the CI is wide and one rater gives no Cohen's κ. The 120-item, 2–3-rater study remains the goal. Star ratings from the public Streamlit site are not used as quality evidence |
 | Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
@@ -99,7 +99,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 197 tests
+python -m pytest -q         # 200 tests
 python -m src.pipeline diversity-report   # offline repetition check, no API calls
 ```
 
@@ -125,6 +125,7 @@ Everything is written under `results/` and shown in the app's **DASHBOARD** page
 | Each generation run (model, prompt version, gates passed, repair rounds, LLM calls, time) | `results/runs/*.jsonl` | Automatic. Metadata only: no question text, no API keys |
 | Human ratings of question quality | `eval/ratings/*.csv` → `results/quality_report.json` | `eval-sheet`, rate with `eval/RUBRIC.md`, then `eval-report` |
 | Forecast vs the real exam | `results/forecast_2570/` | Frozen now (`prediction_frozen.json`); after the exam fill `actual.csv` and run `score-forecast` |
+| LLM calls per run by model and role (generate / audit / repair), how often each gate rejects (per 100 accepted items), seed-code swaps, time per run | `python -m src.pipeline call-report` | Reads `results/runs/*.jsonl`, split by `prompt_version` (`--group-by`), `--json out.json` saves the numbers. Logs from before 2026-12-18 only have a total, shown as role `unknown` |
 | What changed and whether it helped | `results/experiments.csv` | `python -m src.pipeline log-experiment --change ...` or the dashboard form |
 
 Streamlit Cloud wipes its disk on restart: download the run logs from the dashboard, or run evaluations locally.
@@ -166,6 +167,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 
 | Date | Change |
 | :--- | :--- |
+| 2026-12-18 | Plan B step 0 (no behaviour change): every LLM call is tagged with its role (generate / audit / repair) and model, the run log gets `llm_calls_by_model`, and `python -m src.pipeline call-report` summarises calls per run, gate failure rates and time per run |
 | 2026-12-18 | 206 hand-labelled real items (วิชาสามัญ 2561–2564, O-NET 2563–2565) in `data/metadata/extra/`; one `year_weight()` for all tiers (newer years weigh more), Tier 3 source-kind weights (O-NET / other exams 0.5), `config/exam_sources.json` for new public sources, `data/metadata/extra/` for hand-labelled items, garbled Thai source names repaired on load, public app forecast now uses the committed metadata |
 | 2026-12-14 | Streamlit UI polish: no dead end without an API key (start button disabled with a note, a back button after any error), compact top bar and quota box on phones, star rating stays on one row on phones, answer feedback right under the choices, roomy tappable answer rows, level picker as 3 visible buttons, offline API-key format hint (no API call), plainer wording (year 2570 vs subject code 61, no "SymPy-Verified 100%" claim), dashboard empty state. The multilingual greeting stays as the app's signature |
 | 2026-12-13 | Question diversity: wider seed number ranges and question variants, 18 new seed archetypes (59 → 77), cross-run seed memory (`SEED_MEMORY`), weighted sub-skill sampling for mock tests (`MOCK_SAMPLE_SUBSKILLS`), 20 contexts + 6 phrasing styles rotated per exam, no structure hint on seeded slots, `diversity-report` command (same shape as previous exam 89.3% → 23.9%) |
@@ -199,7 +201,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
 | ขนาด | ~16,000 บรรทัด (รวมเทสต์) |
-| เทสต์ | 197 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, audit ข้อที่สลับโค้ด seed, การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ, ความหลากหลายของโจทย์, น้ำหนักตามปีและชนิดแหล่งข้อสอบ) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
+| เทสต์ | 200 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, audit ข้อที่สลับโค้ด seed, การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ, ความหลากหลายของโจทย์, น้ำหนักตามปีและชนิดแหล่งข้อสอบ, รายงานจำนวนเรียก LLM) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
 | คุณภาพโจทย์ | **ยังไม่เคยวัด** เครื่องมือให้คะแนนพร้อมแล้ว (`eval/RUBRIC.md`) แต่ยังไม่มีคนตรวจ จึงยังไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % |
 | Pilot คุณภาพ | **วางแผนแล้ว ยังไม่ได้ให้คะแนน** ขั้นแรก: โจทย์ AI 20 ข้อ (+ข้อสอบจริง 5 ข้อผสมแบบ blind) ผู้จัดทำตรวจคนเดียว ([ROADMAP.md](ROADMAP.md)) ตัวเลขที่ได้ต้องติดป้าย **"pilot, 1 rater, n=20, 95% CI"** เสมอ เพราะช่วงความเชื่อมั่นกว้างและคนเดียวคำนวณ κ ไม่ได้ เป้าหมายจริงยังเป็นชุด 120 ข้อ ผู้ประเมิน 2–3 คน ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะไม่นับเป็นหลักฐานคุณภาพ |
 | หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และชนะการ "นับความถี่ตรงๆ" แค่นิดเดียว |
@@ -252,7 +254,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 python -m pip install -r requirements.txt
 cp .env.example .env
 python -m src.server        # หรือ run_dashboard.bat
-python -m pytest -q         # 197 tests
+python -m pytest -q         # 200 tests
 python -m src.pipeline diversity-report   # วัดความซ้ำของโจทย์แบบไม่ใช้ API
 ```
 
@@ -275,6 +277,7 @@ python -m src.pipeline diversity-report   # วัดความซ้ำขอ
 | **การสร้างโจทย์แต่ละรอบ** | `results/runs/<วันเวลา>_<run_id>.jsonl` | บันทึกเองอัตโนมัติทุกครั้งที่สร้างข้อสอบ: commit, เวอร์ชัน prompt, provider/model, จำนวนครั้งที่ SymPy ไม่ผ่าน, audit ปฏิเสธ/เรียกไม่ได้, จำนวนข้อที่สลับโค้ด seed (`seed_code_swap`), จำนวนเรียก LLM, เวลาต่อข้อ, และรายข้อว่าผ่านทางไหนกี่รอบ **ไม่เก็บตัวโจทย์และ API key** |
 | **คุณภาพโจทย์ (คนตรวจ)** | `eval/ratings/*.csv` → `results/quality_report.json` | `python -m src.pipeline eval-sheet --exam <exam.json> --n 30 --n-real 10` → ให้คนตรวจกรอกตาม [`eval/RUBRIC.md`](eval/RUBRIC.md) → `python -m src.pipeline eval-report` |
 | **คำทำนายเทียบข้อสอบจริง** | `results/forecast_2570/` | ล็อกไว้แล้วใน `prediction_frozen.json` (มี SHA-256 และ commit) หลังสอบกรอก `actual.csv` แล้วรัน `python -m src.pipeline score-forecast --target-year 2570` |
+| **จำนวนเรียก LLM ต่อรอบ** | `python -m src.pipeline call-report` | อ่าน `results/runs/*.jsonl` แล้วสรุปจำนวน call ต่อรอบแยกตาม model และหน้าที่ (generate / audit / repair), อัตราตกแต่ละด่านต่อ 100 ข้อที่ผ่าน, `seed_code_swap`, `audit_reject`, เวลาต่อชุด แยกตาม `prompt_version` (`--group-by`) และบันทึกเป็น JSON ได้ด้วย `--json` log ก่อน 2026-12-18 มีแค่ยอดรวม จะแสดงเป็นหน้าที่ `unknown` |
 | **สมุดการทดลอง** | `results/experiments.csv` | ทุกครั้งที่แก้อะไร: `python -m src.pipeline log-experiment --change "..." --metric "..." --before ... --after ... --decision keep` |
 
 - ถ้าเพิ่มตัวนับใหม่ในโค้ดด้วย `run_log.bump("ชื่อ")` หรือเพิ่มคอลัมน์ใหม่ใน `experiments.csv` ตัวเลขนั้นจะขึ้นใน dashboard เองโดยไม่ต้องแก้หน้า dashboard
@@ -297,6 +300,7 @@ python -m src.pipeline diversity-report   # วัดความซ้ำขอ
 
 | วันที่ | เปลี่ยนอะไร |
 | :--- | :--- |
+| 2026-12-18 | แผน B ขั้น 0 (ไม่เปลี่ยนพฤติกรรมระบบ): ทุก LLM call ถูกติดป้ายหน้าที่ (generate / audit / repair) และ model, run log มี `llm_calls_by_model`, เพิ่มคำสั่ง `python -m src.pipeline call-report` สรุปจำนวน call ต่อรอบ อัตราตกแต่ละด่าน และเวลาต่อชุด |
 | 2026-12-18 | เพิ่มโจทย์จริงติดป้ายเอง 206 ข้อ (วิชาสามัญ 2561–2564, O-NET 2563–2565) ใน `data/metadata/extra/`, รวมน้ำหนักตามปีเป็น `year_weight()` เดียวทุก tier (ปีใหม่น้ำหนักมาก), น้ำหนักตามชนิดแหล่งใน Tier 3 (O-NET/ข้อสอบอื่น 0.5), `config/exam_sources.json` รายการแหล่งข้อสอบจริงที่จะเพิ่ม, `data/metadata/extra/` สำหรับข้อที่ติดป้ายเอง, แก้ชื่อแหล่งภาษาไทยเพี้ยนตอนโหลด, แอปสาธารณะใช้ metadata ข้อสอบเก่าในการจัดผังบทแล้ว |
 | 2026-12-14 | ปรับ UI บน Streamlit: ไม่มีทางตันตอนยังไม่ใส่ API Key (ปุ่มเริ่มกดไม่ได้พร้อมคำอธิบาย และมีปุ่มย้อนกลับหลัง error), แถบบนและกล่องโควตากระชับบนมือถือ, ดาวให้คะแนนอยู่แถวเดียวบนมือถือ, ผลตรวจคำตอบขึ้นใต้ตัวเลือกทันที, ตัวเลือกคำตอบเป็นแถวใหญ่กดง่าย, เลือกระดับเป็นปุ่ม 3 ปุ่มเห็นครบ, เตือนรูปแบบ API Key ผิดโดยไม่เรียก API, ข้อความชัดขึ้น (ปี 2570 กับรหัสวิชา 61, เลิกเขียน "SymPy-Verified 100%"), Dashboard มีหน้าว่างพร้อมปุ่มไปสร้างข้อสอบ ส่วนคำทักทายหลายภาษายังคงไว้เป็นซิกเนเจอร์ |
 | 2026-12-13 | ลดโจทย์ซ้ำ: ขยายช่วงตัวเลขและคำถามแบบอื่นใน seed, seed ใหม่ 18 แบบ (59 → 77), จำ seed ข้ามรอบ (`SEED_MEMORY`), สุ่มหัวข้อย่อยตามน้ำหนักในชุด 30 ข้อ (`MOCK_SAMPLE_SUBSKILLS`), บริบท 20 แบบ + สำนวน 6 แบบหมุนในชุด, ไม่ใส่คำใบ้โครงโจทย์ในข้อที่มี seed, คำสั่ง `diversity-report` (ซ้ำกับชุดก่อนหน้า 89.3% → 23.9%) |
