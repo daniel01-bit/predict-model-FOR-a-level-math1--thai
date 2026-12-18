@@ -23,6 +23,8 @@ class MathSeed:
     sympy_code: str
     suggested_stars: int = 3
     archetype_id: str = ""
+    # Optional: words the stem must contain so it asks for the seed's quantity ("a|b" = either word).
+    ask_keywords: tuple[str, ...] = ()
 
 
 def _pick(rng: random.Random, exclude: set[str] | None, options: tuple[str, ...]) -> str:
@@ -1365,7 +1367,10 @@ def _seed_stat_variance(rng: random.Random) -> MathSeed:
         f"ข้อมูลประชากร 5 จำนวนคือ {', '.join(str(x) for x in data)} "
         f"จงหาความแปรปรวนของข้อมูลชุดนี้ (หารด้วย N; คำตอบแน่นอน = {ans}, 3 ดาว)"
     )
-    return MathSeed("statistics", desc, ans, code, suggested_stars=3, archetype_id="stat_population_variance")
+    return MathSeed(
+        "statistics", desc, ans, code, suggested_stars=3, archetype_id="stat_population_variance",
+        ask_keywords=("ความแปรปรวน",),
+    )
 
 
 def _seed_stat_linear_transform(rng: random.Random) -> MathSeed:

@@ -20,7 +20,7 @@
 ## 2. Non-Goals
 - ❌ No LLM fine-tuning (Small-N exam banks risk verbatim memorization instead of synthesis).
 - ❌ No naive equal-weight pooling across curriculum regimes (IPST 2560 vs legacy Saman/Ent).
-- ❌ No unverified LLM math answers shipped to users (every item must pass the SymPy and rule checks; the LLM logic audit fails closed since 2026-12-02; since 2026-12-12 an item whose own SymPy code was replaced by the seed's code is always audited).
+- ❌ No unverified LLM math answers shipped to users (every item must pass the SymPy and rule checks; the LLM logic audit fails closed since 2026-12-02; since 2026-12-18 (plan B step 1) a seeded item's answer comes only from the seed's own SymPy code, the LLM's key is compared with it by SymPy equivalence, and LLM-written code is never executed unless `ALLOW_LLM_CODE=1` on a local machine for a slot without a seed).
 
 ---
 

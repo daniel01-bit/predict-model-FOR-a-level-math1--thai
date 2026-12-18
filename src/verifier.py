@@ -365,6 +365,22 @@ def _parse_numeric(value: str) -> float | None:
     except ValueError:
         pass
 
+    expr = _latex_to_sympy_source(value)
+    if expr is None:
+        return None
+    try:
+        import sympy as sp
+
+        val = complex(sp.N(sp.sympify(expr, locals={"e": sp.E})))
+        if abs(val.imag) < 1e-9 and math.isfinite(val.real):
+            return float(val.real)
+    except Exception:
+        return None
+    return None
+
+
+def _latex_to_sympy_source(value: str) -> str | None:
+    """Turn a LaTeX answer/choice (\\frac, \\sqrt, \\log_b, trig, \\pi, e^x) into a SymPy-parsable string, or None."""
     # Support full A-Level LaTeX expressions: \dfrac, \tfrac, \sqrt[n]{x}, \log_{b}{x}, trig, e^x, \pi
     expr = value.replace("$", "").replace(",", "").strip()
     expr = expr.replace(r"\left", "").replace(r"\right", "")
@@ -404,15 +420,70 @@ def _parse_numeric(value: str) -> float | None:
     if "=" in expr:
         expr = expr.split("=")[-1].strip()
     if re.fullmatch(r"[0-9a-zA-Z\s\+\-\*/\(\)\._]+", expr):
-        try:
-            import sympy as sp
-
-            val = complex(sp.N(sp.sympify(expr, locals={"e": sp.E})))
-            if abs(val.imag) < 1e-9 and math.isfinite(val.real):
-                return float(val.real)
-        except Exception:
-            return None
+        return expr
     return None
+
+
+_SAFE_SYMPY_NAMES = {"sqrt", "pi", "log", "sin", "cos", "tan", "asin", "acos", "atan", "E", "e", "I"}
+
+
+def parse_exact(value: str):
+    """Parse an answer or choice into an exact SymPy number (no code execution), or None.
+
+    ``0.5`` -> 1/2, ``\\frac{\\sqrt{2}}{2}`` -> sqrt(2)/2. Anything with free symbols or a non-real value is None.
+    """
+    import sympy as sp
+
+    if value is None:
+        return None
+    raw = str(value)
+    cleaned = (
+        raw.replace(",", "").replace("$", "").replace("{", "").replace("}", "")
+        .replace(r"\%", "").replace("%", "").replace(r"^\circ", "").replace("°", "").strip()
+    )
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", cleaned):
+        return sp.Rational(cleaned)
+    src = _latex_to_sympy_source(raw)
+    if src is None:
+        return None
+    names = set(re.findall(r"[A-Za-z_]+", src))
+    if not names <= _SAFE_SYMPY_NAMES:
+        return None
+    # Text from an LLM: refuse anything that could make SymPy work for long (huge powers, long input).
+    if len(src) > 200 or src.count("**") > 3 or re.search(r"\*\*\s*\(?\s*[+-]?\d{3,}", src):
+        return None
+    try:
+        # Decimals become exact rationals before simplification.
+        src = re.sub(r"(\d+\.\d+)", lambda m: f"Rational('{m.group(1)}')", src)
+        expr = sp.sympify(src, locals={"e": sp.E, "Rational": sp.Rational}, rational=False)
+    except Exception:
+        return None
+    if getattr(expr, "free_symbols", None):
+        return None
+    try:
+        val = complex(sp.N(expr))
+    except Exception:
+        return None
+    if abs(val.imag) > 1e-12 or not math.isfinite(val.real):
+        return None
+    return expr
+
+
+def exact_equal(a, b) -> bool:
+    """True when two SymPy numbers are mathematically equal (1/sqrt(2) == sqrt(2)/2, 0.5 == 1/2)."""
+    import sympy as sp
+
+    if a is None or b is None:
+        return False
+    try:
+        diff = sp.simplify(a - b)
+        if diff == 0:
+            return True
+        num = complex(sp.N(diff, 30))
+        scale = max(1.0, abs(complex(sp.N(b))))
+        return abs(num) <= 1e-12 * scale
+    except Exception:
+        return False
 
 
 def _numbers_match(comp_num: float, exp_num: float, exp_raw: str) -> bool:
