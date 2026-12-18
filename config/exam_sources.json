@@ -4,22 +4,45 @@
     {
       "kind": "onet",
       "tier": "tier_3_legacy",
-      "years_be": [2561, 2562, 2563, 2564, 2565, 2566, 2567, 2568],
+      "years_be": [
+        2561,
+        2562,
+        2563,
+        2564,
+        2565,
+        2566,
+        2567,
+        2568
+      ],
       "why": "Real national exam (สทศ.) on the same 2560 curriculum, easier than A-Level, so its kind weight starts at 0.5.",
       "pages": [
+        "https://www.rathcenter.com/",
         "https://www.niets.or.th/",
         "https://www.trueplookpanya.com/examination/all/2000/43"
-      ]
+      ],
+      "done": "2563-2565 labelled in data/metadata/extra/onet_rathcenter.jsonl (PDFs: rathcenter.com/asset/pdf/onet/ONET<yy><mm>.pdf)"
     },
     {
       "kind": "saman",
       "tier": "tier_3_legacy",
-      "years_be": [2556, 2557, 2558, 2559, 2560, 2561, 2562, 2563, 2564],
+      "years_be": [
+        2556,
+        2557,
+        2558,
+        2559,
+        2560,
+        2561,
+        2562,
+        2563,
+        2564
+      ],
       "why": "วิชาสามัญ คณิตศาสตร์ 1, the direct predecessor of A-Level Math 1 (2565 is already Tier 1).",
       "pages": [
+        "https://www.rathcenter.com/",
         "https://www.rathcenter.com/oldweb/Exam/Saman.html",
         "https://www.trueplookpanya.com/examination/all/2000/43"
-      ]
+      ],
+      "done": "2561-2564 labelled in data/metadata/extra/saman_rathcenter.jsonl (PDFs: rathcenter.com/asset/pdf/alevel1/Ctms1<yy><mm>.pdf)"
     },
     {
       "kind": "ipst",
