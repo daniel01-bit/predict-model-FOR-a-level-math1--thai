@@ -126,6 +126,43 @@ def audit_batch_size() -> int:
 AUDIT_SPLIT_DEPTH = 2  # 15 -> 8 -> 4 items per call before a broken-JSON chunk fails closed
 
 
+def batch_repair_enabled() -> bool:
+    """Repair the failed items of a chunk in ONE generation call first (BATCH_REPAIR=0 = solo only)."""
+    return os.environ.get("BATCH_REPAIR", "1").strip() not in ("0", "false", "no")
+
+
+def pipeline_audit_enabled() -> bool:
+    """Audit finished chunks while later chunks are still generating (PIPELINE_AUDIT=0 = audit after all)."""
+    return os.environ.get("PIPELINE_AUDIT", "1").strip() not in ("0", "false", "no")
+
+
+MAX_GEN_BATCH = 10
+
+
+def experiment_gen_batch() -> int | None:
+    """EXPERIMENT_GEN_BATCH (e.g. 10): experimental generation batch size. Off (None) by default."""
+    raw = os.environ.get("EXPERIMENT_GEN_BATCH", "").strip()
+    if not raw:
+        return None
+    try:
+        n = int(raw)
+    except ValueError:
+        return None
+    return max(1, min(MAX_GEN_BATCH, n)) if n > 0 else None
+
+
+def effective_batch_size(provider: str, batch_size: int | None, difficulty_level: int) -> int:
+    """Questions per generation call: explicit > EXPERIMENT_GEN_BATCH > provider default (5; Ollama 1)."""
+    if batch_size is not None:
+        return batch_size
+    base_batch = recommend_batch_size(provider)
+    exp = experiment_gen_batch()
+    if exp is not None and base_batch > 1:
+        base_batch = exp
+    # Level 2 & 3 questions have longer multi-step solutions -> 3 Qs/batch to prevent timeouts
+    return min(base_batch, 3) if (difficulty_level >= 2 and base_batch > 1) else base_batch
+
+
 def audit_target(provider: str, model_name: str) -> tuple[str, str]:
     """Provider/model for the logic audit.
 
@@ -313,6 +350,7 @@ def _bump_seed_check(chk, slot: ExamSlot | None = None, draft=None, seed=None) -
 def _record_failure(slot: ExamSlot, category: str, reason: str, draft=None, seed=None, stage: str = "") -> None:
     arch = getattr(seed, "archetype_id", "") or ""
     applied = [l.id for l in lessons_mod.lessons_for(slot.chapter_id, slot.sub_skill_id, arch)]
+    run_log.bump(f"fail_{category.lower()}")
     failure_log.record_failure(
         lessons=applied,
         category=category,
@@ -1089,8 +1127,13 @@ def _draft_batch(
     used_archetypes: set[str] | None = None,
     difficulty_level: int = 1,
     exam_seen_stems: list[str] | None = None,
+    repair_notes: dict[int, tuple[str, str]] | None = None,
 ) -> "_BatchDraft":
-    """One generation call for up to 5 slots, then the code gates (no audit, no repair)."""
+    """One generation call for a chunk of slots, then the code gates (no audit, no repair).
+
+    With ``repair_notes`` ({slot_number: (category, reason)}) this is a batch *repair* call: each spec line
+    says why the slot's previous draft was rejected, and the call is counted under role ``repair``.
+    """
     check_cancelled(cancel_event)
     diff_prof = get_difficulty_profile(difficulty_level)
     spec_blocks = []
@@ -1102,6 +1145,7 @@ def _draft_batch(
     rag_stems_by_slot: dict[int, list[str]] = {}
     resolved_slots: list[ExamSlot] = []
     lessons_by_slot: dict[int, list[str]] = {}
+    failures: dict[int, tuple[str, str]] = {}
     for idx, slot in enumerate(batch_slots, start=1):
         slot, seed_obj = _resolve_seed(slot, difficulty_level, batch_used)
         if seed_obj is None and not llm_code_allowed():
@@ -1144,10 +1188,14 @@ def _draft_batch(
         )
         slot_lessons = lessons_mod.lessons_for(slot.chapter_id, slot.sub_skill_id, getattr(seed_obj, "archetype_id", "") or "")
         lessons_by_slot[slot.slot_number] = [l.id for l in slot_lessons]
+        note = (repair_notes or {}).get(slot.slot_number)
+        repair_hint = (
+            f" | รอบก่อนไม่ผ่าน [{note[0]}]: {str(note[1])[:160]} (แก้จุดนี้ให้ถูก)" if note else ""
+        )
         spec_blocks.append(
             f"{idx}) ข้อที่ {slot.slot_number} | บท: {ctx['chapter_th']} ({slot.chapter_id}) | ทักษะ: {slot.sub_skill_id} "
             f"| บทเสริม: {slot.secondary_chapter or '-'} | รูปแบบ: {fmt_desc} | จุดหลอก: {', '.join(traps[:2])} "
-            f"| {div_hint} | กฎลอจิกบทนี้: {_chapter_guard_hint(slot.chapter_id)}{seed_hint}{rag_hint}{lessons_mod.inline_hint(slot_lessons)}"
+            f"| {div_hint} | กฎลอจิกบทนี้: {_chapter_guard_hint(slot.chapter_id)}{seed_hint}{rag_hint}{lessons_mod.inline_hint(slot_lessons)}{repair_hint}"
         )
 
     batch_slots = resolved_slots
@@ -1187,7 +1235,7 @@ def _draft_batch(
             f"[gen-batch] slots={[s.slot_number for s in batch_slots]} provider={provider}:{model_name} (1 call for {len(batch_slots)} Qs)...",
             flush=True,
         )
-        with run_log.llm_role("generate"):
+        with run_log.llm_role("repair" if repair_notes else "generate"):
             batch_draft = generate_structured_json(
                 provider=provider,
                 model=model_name,
@@ -1223,6 +1271,8 @@ def _draft_batch(
                     reference_stems=slot_rag_stems,
                 )
                 _bump_seed_check(chk, slot, draft, seed_ref)
+                if not chk.passed:
+                    failures[slot.slot_number] = (failure_log.GATE_CATEGORY.get(chk.gate or "", "OTHER"), chk.error or "")
                 if chk.passed:
                     draft = draft.model_copy(update={"sympy_code": seed_ref.sympy_code})
                 ver = _seed_check_to_result(chk, draft)
@@ -1230,6 +1280,7 @@ def _draft_batch(
                 if slot_rag_stems and is_too_similar_to_reference(draft.stem_latex, slot_rag_stems, threshold=0.60):
                     run_log.bump("anti_copy_reject")
                     _record_failure(slot, "COPY_TOO_CLOSE", "stem too close to past-exam reference", draft, None, stage="code:anti_copy")
+                    failures[slot.slot_number] = ("COPY_TOO_CLOSE", "stem too close to past-exam reference")
                     print(f"[gen-batch] slot={slot.slot_number} SKIP (Past-Exam Anti-Copy Guard) -> will repair", flush=True)
                     continue
                 run_log.bump("llm_code_exec")
@@ -1248,6 +1299,7 @@ def _draft_batch(
                 if not ver.passed:
                     run_log.bump("sympy_fail")
                     _record_failure(slot, _legacy_failure_category(ver.error or ""), ver.error or "", draft, None, stage="code:llm_sympy")
+                    failures[slot.slot_number] = (_legacy_failure_category(ver.error or ""), ver.error or "")
             if ver.passed:
                 batch_seen_stems.append(draft.stem_latex)
                 sympy_passed.append((slot, draft, ver))
@@ -1260,6 +1312,7 @@ def _draft_batch(
             run_log.bump("batch_items_missing")
             _record_failure(sl, "JSON_INVALID", f"batch returned {len(batch_draft.items)} of {len(batch_slots)} items",
                             None, seed_by_slot.get(sl.slot_number), stage="generate")
+            failures[sl.slot_number] = ("JSON_INVALID", "item missing from the batch answer")
 
     except JobCancelledError:
         raise
@@ -1272,6 +1325,7 @@ def _draft_batch(
         for sl in batch_slots:
             _record_failure(sl, cat, f"batch call failed: {type(exc).__name__}", None, seed_by_slot.get(sl.slot_number),
                             stage="generate")
+            failures[sl.slot_number] = (cat, f"batch call failed: {type(exc).__name__}")
         print(f"[gen-batch] batch call failed ({exc}) -> falling back to solo slots", flush=True)
 
 
@@ -1284,6 +1338,7 @@ def _draft_batch(
         seen_stems=batch_seen_stems,
         used_archetypes=batch_used,
         lessons_by_slot=lessons_by_slot,
+        failures=failures,
     )
 
 
@@ -1296,6 +1351,7 @@ class _BatchDraft:
     seen_stems: list
     used_archetypes: set
     lessons_by_slot: dict = dataclasses.field(default_factory=dict)
+    failures: dict = dataclasses.field(default_factory=dict)  # slot_number -> (category, reason)
 
 
 def _expected_answer(bd: _BatchDraft, slot: ExamSlot, ver) -> str | None:
@@ -1342,6 +1398,9 @@ def _accept_audited(
         else:
             run_log.bump("audit_reject")
             issue = v.issue if v is not None else "no verdict"
+            bd.failures[slot.slot_number] = (
+                failure_log.category_from_audit(v.kind if v is not None else "no_verdict", issue), issue
+            )
             _record_failure(
                 slot,
                 failure_log.category_from_audit(v.kind if v is not None else "no_verdict", issue),
@@ -1364,9 +1423,26 @@ def _repair_missing(
     batch_used: set[str],
     difficulty_level: int,
     batch_seen_stems: list[str],
+    notes: dict[int, tuple[str, str]] | None = None,
 ) -> dict[int, dict]:
     verified_by_slot: dict[int, dict] = {}
     check_cancelled(cancel_event)
+    if batch_repair_enabled() and len(missing_slots) >= 2 and provider != "ollama":
+        # Plan B step 5: one generation call for every failed item of the chunk, each told its
+        # failure category + reason, then one audit call. Only what still fails goes to solo repair.
+        run_log.bump("batch_repair_calls")
+        rbd = _draft_batch(
+            missing_slots, trap_bank, historical_stems, provider, model_name, cancel_event,
+            batch_used, difficulty_level, batch_seen_stems,
+            repair_notes={s.slot_number: (notes or {}).get(s.slot_number, ("OTHER", "rejected")) for s in missing_slots},
+        )
+        fixed = _accept_audited([(rbd, s, d, v) for s, d, v in rbd.passed], provider, model_name, cancel_event)
+        if fixed:
+            run_log.bump("batch_repair_fixed", len(fixed))
+        verified_by_slot.update(fixed)
+        missing_slots = [s for s in missing_slots if s.slot_number not in fixed]
+    if not missing_slots:
+        return verified_by_slot
     if len(missing_slots) == 1 or provider in ("ollama", "gemini"):
         for slot in missing_slots:
             check_cancelled(cancel_event)
@@ -1436,7 +1512,7 @@ def generate_verified_batch(
     accepted.update(
         _repair_missing(
             missing, trap_bank, historical_stems, provider, model_name, cancel_event,
-            bd.used_archetypes, difficulty_level, bd.seen_stems,
+            bd.used_archetypes, difficulty_level, bd.seen_stems, notes=bd.failures,
         )
     )
     return [accepted[s.slot_number] for s in bd.slots]
@@ -1475,6 +1551,10 @@ def generate_mock_exam(
         "prompt_version": PROMPT_VERSION,
         "audit_mode": "fail_open" if audit_fail_open() else "fail_closed",
         "use_pool": use_pool,
+        "gen_batch_size": effective_batch_size(provider, batch_size, difficulty_level),
+        "experiment_gen_batch": experiment_gen_batch() is not None and batch_size is None,
+        "pipeline_audit": pipeline_audit_enabled(),
+        "batch_repair": batch_repair_enabled(),
         **(run_meta or {}),
     }
     with run_log.track_run() as stats, lessons_mod.use_lessons(active_lessons), failure_log.failure_context(
@@ -1536,12 +1616,7 @@ def _generate_mock_exam_impl(
     target_slots = slots[:limit] if limit else slots
     total = len(target_slots)
     eff_workers = max_workers if max_workers is not None else recommend_workers(provider)
-    if batch_size is not None:
-        eff_batch = batch_size
-    else:
-        base_batch = recommend_batch_size(provider)
-        # Level 2 & 3 questions have longer multi-step scratchpads/solutions -> use 3 Qs/batch to prevent timeouts
-        eff_batch = min(base_batch, 3) if (difficulty_level >= 2 and base_batch > 1) else base_batch
+    eff_batch = effective_batch_size(provider, batch_size, difficulty_level)
     active_pool = pool if pool is not None else GLOBAL_POOL
     results: list[dict] = []
     remaining_slots: list[ExamSlot] = []
@@ -1609,9 +1684,27 @@ def _generate_mock_exam_impl(
         workers = min(eff_workers, len(chunks))
         if on_progress:
             on_progress(completed, total, remaining_slots[0])
-        # Phase 1: one generation call per chunk + code gates (no audit yet).
+        # Phase 1+2: one generation call per chunk + code gates. With PIPELINE_AUDIT (default on), passed
+        # items are audited as soon as AUDIT_BATCH_SIZE of them are ready, on a separate worker, while the
+        # next chunks are still generating (the rate limiter paces both). Same number of audit calls.
         drafts: list[_BatchDraft] = []
-        with ThreadPoolExecutor(max_workers=workers) as pool_exec:
+        accepted: dict[int, dict] = {}
+        pending: list = []
+        audit_futs: list = []
+        audit_size = audit_batch_size()
+        pipelined = pipeline_audit_enabled()
+
+        def _collect(fut) -> None:
+            nonlocal completed
+            got = fut.result()
+            accepted.update(got)
+            if use_pool and got:
+                active_pool.add_many(list(got.values()))
+            completed += len(got)
+            if on_progress and got:
+                on_progress(completed, total, remaining_slots[-1])
+
+        with ThreadPoolExecutor(max_workers=workers) as pool_exec, ThreadPoolExecutor(max_workers=1) as audit_exec:
             future_map = {
                 submit_in_context(
                     pool_exec,
@@ -1631,29 +1724,37 @@ def _generate_mock_exam_impl(
             try:
                 for fut in as_completed(future_map):
                     check_cancelled(cancel_event)
-                    drafts.append(fut.result())
+                    bd = fut.result()
+                    drafts.append(bd)
+                    pending.extend((bd, sl, d, v) for sl, d, v in bd.passed)
+                    while pipelined and len(pending) >= audit_size:
+                        part, pending = pending[:audit_size], pending[audit_size:]
+                        run_log.bump("pipelined_audit_calls")
+                        audit_futs.append(
+                            submit_in_context(audit_exec, _accept_audited, part, provider, model_name, cancel_event)
+                        )
+                if pending:
+                    audit_futs.append(
+                        submit_in_context(audit_exec, _accept_audited, pending, provider, model_name, cancel_event)
+                    )
+                    pending = []
+                for af in audit_futs:
+                    check_cancelled(cancel_event)
+                    _collect(af)
             except JobCancelledError:
-                for f in future_map:
+                for f in (*future_map, *audit_futs):
                     f.cancel()
                 raise
         drafts.sort(key=lambda bd: bd.slots[0].slot_number)
-        # Phase 2: audit every passed item across chunks, AUDIT_BATCH_SIZE per call (default 15).
-        pending = [(bd, sl, d, v) for bd in drafts for sl, d, v in bd.passed]
-        accepted = _accept_audited(pending, provider, model_name, cancel_event)
-        if use_pool and accepted:
-            active_pool.add_many(list(accepted.values()))
-        results.extend(accepted.values())
-        completed += len(accepted)
-        if on_progress and accepted:
-            on_progress(completed, total, remaining_slots[-1])
-        # Phase 3: solo repair (generation + 1-item audit) for everything that failed.
+        # Phase 3: repair what failed, per chunk: one batch-repair call (with each item's failure category +
+        # reason), then solo repair (generation + 1-item audit) for what still fails.
         for bd in drafts:
             missing = [sl for sl in bd.slots if sl.slot_number not in accepted]
             if not missing:
                 continue
             repaired = _repair_missing(
                 missing, trap_bank, historical_stems, provider, model_name, cancel_event,
-                shared_used_archetypes, difficulty_level, shared_exam_stems,
+                shared_used_archetypes, difficulty_level, shared_exam_stems, notes=bd.failures,
             )
             items = [repaired[sl.slot_number] for sl in missing]
             if use_pool:
@@ -1662,6 +1763,7 @@ def _generate_mock_exam_impl(
             completed += len(items)
             if on_progress:
                 on_progress(completed, total, missing[-1])
+        results.extend(accepted[k] for k in sorted(accepted))
 
     check_cancelled(cancel_event)
     results.sort(key=lambda x: x["slot_number"])
