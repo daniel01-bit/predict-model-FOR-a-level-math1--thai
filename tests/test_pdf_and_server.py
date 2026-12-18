@@ -118,6 +118,8 @@ def test_verified_question_pool_non_repeating_checkout(tmp_path: Path):
         "answer": "3",
         "sympy_code": "x = sp.Symbol('x')\nANSWER = sp.diff(x**2, x).subs(x, 3)",
         "solution_steps_th": "หาอนุพันธ์ $y' = 2x$ แทน $x=3$ ได้ $6$",
+        "sympy_computed_answer": "6",
+        "gate_trace": {"answer_source": "seed"},
     }
     poisoned = dict(sample, stem_latex="เมทริกซ์ขนาด 3imes3 จงหาคำตอบ", solution_steps_th="ขออภัย ปรับเวกเตอร์ใหม่เพื่อให้ลงตัว")
     assert pool.add(poisoned) == ""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import random
@@ -17,6 +18,7 @@ from src import run_log
 from src.dedup import GLOBAL_STEM_REGISTRY
 from src.diversity import format_few_shot_block, sample_diversity_directive
 from src.past_exam_lookup import get_past_exam_bank, is_too_similar_to_reference
+from src.seed_first import check_seeded_draft, llm_code_allowed
 from src.llm_router import (
     JobCancelledError,
     check_cancelled,
@@ -35,11 +37,12 @@ from src.frequency_forecaster import (
 from src.question_pool import GLOBAL_POOL, VerifiedQuestionPool
 from src.schema import DifficultyLevel, QuestionFormat, QuestionStyle, load_syllabus
 from src.sympy_seeds import (
+    archetypes_for,
     build_deterministic_mcq_choices,
     generate_verified_seed,
-    verify_seed_numbers_in_stem,
 )
 from src.verifier import (
+    VerificationResult,
     normalize_mcq_answer_index,
     sanitize_choice_text,
     sanitize_latex_text,
@@ -90,7 +93,7 @@ DIFFICULTY_LEVEL_PROFILES: dict[int, dict] = {
 
 
 # Bump this whenever a generation/audit prompt changes, so run logs can compare prompt versions.
-PROMPT_VERSION = "2026-12-12.1"
+PROMPT_VERSION = "2026-12-18.1"  # plan B: seeded prompts no longer ask for sympy_code
 
 
 def audit_fail_open() -> bool:
@@ -201,6 +204,82 @@ def _pick_seed_inner(
     return None
 
 
+def _resolve_seed(
+    slot: ExamSlot,
+    difficulty_level: int,
+    used_archetypes: set[str] | None,
+) -> tuple[ExamSlot, object | None]:
+    """Seed for the slot; without one (and ALLOW_LLM_CODE off) move to a seeded sub-skill of the same strand.
+
+    Returns ``(slot, None)`` only when nothing in the strand has a seed, or when LLM code is allowed.
+    """
+    seed = _pick_seed_for_slot(
+        slot.chapter_id,
+        slot.question_format,
+        difficulty_level=difficulty_level,
+        exclude_archetypes=used_archetypes,
+        sub_skill_id=slot.sub_skill_id,
+    )
+    if seed is not None or llm_code_allowed():
+        return slot, seed
+    run_log.bump("seed_first_no_seed")
+    candidates = [
+        (ch.id, sk)
+        for strand in load_syllabus().strands
+        if strand.id == slot.strand_id
+        for ch in strand.chapters
+        for sk in ch.sub_skills
+        if sk != slot.sub_skill_id and archetypes_for(ch.id, sk)
+    ]
+    random.shuffle(candidates)
+    for ch_id, sk in candidates[:8]:
+        alt = dataclasses.replace(
+            slot,
+            chapter_id=ch_id,
+            sub_skill_id=sk,
+            secondary_chapter=None,
+            rationale=f"Seed-first fallback from '{slot.sub_skill_id}' (no seed) in strand '{slot.strand_id}'",
+        )
+        seed = _pick_seed_for_slot(
+            ch_id,
+            slot.question_format,
+            difficulty_level=difficulty_level,
+            exclude_archetypes=used_archetypes,
+            sub_skill_id=sk,
+        )
+        if seed is not None:
+            run_log.bump("seed_first_unseeded_fallback")
+            print(f"[gen] slot={slot.slot_number} no seed for '{slot.sub_skill_id}' -> '{sk}' (seed-first)", flush=True)
+            return alt, seed
+    return slot, None
+
+
+def _no_seed_error(slot: ExamSlot) -> RuntimeError:
+    return RuntimeError(
+        f"Slot {slot.slot_number} ({slot.sub_skill_id}): no SymPy seed in strand '{slot.strand_id}', and running "
+        "LLM-written code is off (ALLOW_LLM_CODE=1 enables it on a local machine only)"
+    )
+
+
+def _seed_check_to_result(chk, draft: "GeneratedQuestionDraft") -> VerificationResult:
+    return VerificationResult(
+        passed=chk.passed,
+        computed_answer=chk.computed_answer,
+        expected_answer=draft.answer,
+        max_stem_similarity=chk.max_stem_similarity,
+        error=chk.error,
+    )
+
+
+def _bump_seed_check(chk) -> None:
+    if chk.passed:
+        run_log.bump("seed_first_pass")
+    else:
+        run_log.bump(f"seed_first_reject_{chk.gate}")
+        if chk.gate == "anti_copy":
+            run_log.bump("anti_copy_reject")
+
+
 class LogicAuditItem(BaseModel):
     slot_number: int
     logically_valid: bool = Field(
@@ -307,8 +386,11 @@ class GeneratedQuestionDraft(BaseModel):
     key_trap: str
     solution_steps_th: str
     sympy_code: str = Field(
-        ...,
-        description="Self-contained Python code using sympy (imported as sp) that assigns the exact numeric/scalar answer to variable ANSWER.",
+        default="",
+        description=(
+            "Leave empty when the question has a SymPy seed (the answer comes from the seed). Only for a question "
+            "without a seed: self-contained Python code using sympy (imported as sp) that assigns the exact answer to ANSWER."
+        ),
     )
 
 
@@ -443,14 +525,10 @@ def generate_verified_slot(
     check_cancelled(cancel_event)
     diff_prof = get_difficulty_profile(difficulty_level)
     effective_retries = min(max_retries, 2) if provider == "ollama" else max_retries
+    slot, seed_obj = _resolve_seed(slot, difficulty_level, used_archetypes)
+    if seed_obj is None and not llm_code_allowed():
+        raise _no_seed_error(slot)
     ctx = _lookup_curriculum_context(slot.chapter_id, slot.sub_skill_id)
-    seed_obj = _pick_seed_for_slot(
-        slot.chapter_id,
-        slot.question_format,
-        difficulty_level=difficulty_level,
-        exclude_archetypes=used_archetypes,
-        sub_skill_id=slot.sub_skill_id,
-    )
     _, diversity_hint = sample_diversity_directive(
         slot.chapter_id, used_archetypes=used_archetypes, seeded=seed_obj is not None
     )
@@ -483,13 +561,14 @@ def generate_verified_slot(
             f"\n- **[บังคับ 100% สำหรับ Local Model] นำเงื่อนไขและตัวเลขทุกตัวจาก SymPy-First Seed ด้านล่างไปแต่งเป็นโจทย์ภาษาไทย ห้ามเปลี่ยนตัวเลขแม้แต่ตัวเดียว:**\n"
             f"  {seed_obj.params_description_th}\n"
             f"{choice_hint}"
-            f"  • คัดลอก `sympy_code` นี้ไปใส่โดยตรง:\n```python\n{seed_obj.sympy_code}\n```\n"
+            f"  • ไม่ต้องเขียน `sympy_code` (ให้เป็นสตริงว่าง)\n"
         )
     elif seed_obj:
         seed_block = (
-            f"\n- **ตัวเลขแกนกลางที่ผ่าน SymPy แล้ว (แนะนำให้นำไปแต่งเป็นโจทย์ประยุกต์ภาษาไทยเพื่อให้คำตอบลงตัว 100%):**\n"
+            f"\n- **ตัวเลขแกนกลางที่ผ่าน SymPy แล้ว (บังคับใช้ตัวเลขทุกตัวในโจทย์ ห้ามเปลี่ยน แล้วแต่งเป็นโจทย์ประยุกต์ภาษาไทย):**\n"
             f"  {seed_obj.params_description_th}\n"
-            f"  (สามารถใช้ sympy_code นี้ได้โดยตรง: `{seed_obj.sympy_code}`)\n"
+            f"  • คำตอบที่ถูกต้อง = `{seed_obj.exact_answer}` — `answer` (และตัวเลือกที่ถูก) ต้องเท่ากับค่านี้ทางคณิตศาสตร์\n"
+            f"  • ไม่ต้องเขียน `sympy_code` (ให้เป็นสตริงว่าง) ระบบคำนวณคำตอบจาก seed นี้เอง\n"
         )
     else:
         seed_block = ""
@@ -505,6 +584,16 @@ def generate_verified_slot(
         )
     )
 
+    if seed_obj is not None:
+        rule_5 = (
+            "5. ใช้ตัวเลขจาก SymPy-First Seed ให้ครบทุกตัว และให้ `answer`, `choices_latex` และ `solution_steps_th` ตรงกับคำตอบของ seed "
+            "— **ห้ามแอบแก้ไขตัวเลขโจทย์หรือเขียนว่า \"ปรับโจทย์/ปรับเวกเตอร์/ขออภัย\" ใน `solution_steps_th` เด็ดขาด!** "
+            "และตัวเลือกห้ามเท่ากันทางคณิตศาสตร์ (เช่น 0.5 กับ 1/2)"
+        )
+        rule_7 = "7. ไม่ต้องเขียน `sympy_code` (ส่งเป็นสตริงว่าง) ระบบคำนวณคำตอบจาก seed เอง"
+    else:
+        rule_5 = '5. เลือกใช้ตัวเลขในโจทย์ที่ **คิดเลขลงตัวและไม่ซับซ้อนเกินไป** เพื่อให้คำตอบของ `sympy_code`, `choices_latex`, และ `solution_steps_th` ตรงกันเป๊ะ 100% — **ห้ามแอบแก้ไขตัวเลขโจทย์หรือเขียนว่า "ปรับโจทย์/ปรับเวกเตอร์/ขออภัย" ใน `solution_steps_th` เด็ดขาด!**'
+        rule_7 = '7. ในฟิลด์ `sympy_code` ต้องเขียนโค้ด Python ที่ใช้ `sp` (sympy) คำนวณหาคำตอบจริงจากเงื่อนไขโจทย์ + ใส่ `assert` ครบ 4 ด้าน: (ก) กรองโดเมนแล้ว `assert len(valid_sols) == 1` (ข) แก้ทุกเงื่อนไขเป็นระบบสมการเดียวกันแล้ว `assert` ว่าไม่ขัดแย้งกัน (ค) `assert` นิยามคณิตศาสตร์ (เช่น ลิมิตซ้าย=ขวา=f(c), det!=0) (ง) `assert len(ANSWER.free_symbols) == 0` ห้ามติดตัวแปรอิสระ (ห้าม hardcode `ANSWER = ...` และห้ามใส่หมายเลขตัวเลือก 1–5 ลงใน `ANSWER`)'
     prompt = f"""คุณคือผู้ออกข้อสอบ A-Level คณิตศาสตร์ประยุกต์ 1 รหัสวิชา 61 (สสวท. หลักสูตร 2560) สำหรับปี 2570
 จงสร้างโจทย์ใหม่ 100% ข้อที่ {slot.slot_number} ตามโหมดความยาก: {diff_prof['directive']}
 สเปกรายละเอียด:
@@ -523,9 +612,9 @@ def generate_verified_slot(
 2. **ห้ามสร้างเงื่อนไขขัดแย้งกันเองเด็ดขาด!** ตรวจสอบก่อนเสมอว่าทุกสมการ เงื่อนไขโดเมน (เช่น $x \neq 0$, ข้อมูลเรียงจากน้อยไปมาก, ลิมิตซ้าย=ขวา=$f(c)$, สมบัติภาคตัดกรวยจริง) เป็นจริงพร้อมกันและมีคำตอบเดียวที่หาได้เสมอ
 3. คำตอบต้องเป็น **ค่าตัวเลขเดี่ยวที่แน่นอน** เท่านั้น (เช่น `12`, `-3.5`, `$\\frac{5}{2}$`, `$\\sqrt{3}$`) — **ห้ามใช้ช่วงคำตอบ `(a, b)`, `[a, b]`, `\\infty` หรือเซต `{...}` เป็นตัวเลือก!** สำหรับโจทย์อสมการให้ถามหา *"ผลบวกของจำนวนเต็มที่เป็นคำตอบ"*, *"จำนวนเต็มน้อยที่สุดที่สอดคล้อง"*, หรือ *"ค่าของ $a+b$ เมื่อเซตคำตอบคือ $(a, b)$"* และสำหรับบทตรรกศาสตร์/เซต ให้ถามเป็น **จำนวนข้อที่ถูกต้อง / จำนวนสมาชิก** (ห้ามใส่ข้อความภาษาไทยใน `choices_latex`)
 4. ใช้ LaTeX มาตรฐาน KaTeX ที่ถูกต้อง 100% ครบทุกสัญลักษณ์พิเศษทางคณิตศาสตร์ (ใส่เครื่องหมาย `$` เปิด-ปิดให้ครบคู่ และ escape backslash ใน JSON ให้ถูก เช่น `\\neq`, `\\leq`, `\\geq`, `\\times`, `\\cdot`, `\\frac`, `\\sqrt`, `\\land`, `\\lor`, `\\rightarrow`, `\\leftrightarrow`, `\\sim`, `\\neg`, `\\equiv`, `\\forall`, `\\exists`, `\\in`, `\\notin`, `\\subset`, `\\cup`, `\\cap`, `\\emptyset`, `\\vec{{u}}`, `\\sum`, `\\int`, `\\lim`, `\\begin{{bmatrix}}...\\end{{bmatrix}}`)
-5. เลือกใช้ตัวเลขในโจทย์ที่ **คิดเลขลงตัวและไม่ซับซ้อนเกินไป** เพื่อให้คำตอบของ `sympy_code`, `choices_latex`, และ `solution_steps_th` ตรงกันเป๊ะ 100% — **ห้ามแอบแก้ไขตัวเลขโจทย์หรือเขียนว่า "ปรับโจทย์/ปรับเวกเตอร์/ขออภัย" ใน `solution_steps_th` เด็ดขาด!**
+{rule_5}
 6. ประเมินระดับความยากเป็น `difficulty_stars` ตั้งแต่ 1 ถึง 5 ดาว (1=พื้นฐานมาก, 2=ค่อนข้างง่าย, 3=มาตรฐาน A-Level, 4=ยาก/บูรณาการ, 5=ยากมาก/คัดแยกคะแนน)
-7. ในฟิลด์ `sympy_code` ต้องเขียนโค้ด Python ที่ใช้ `sp` (sympy) คำนวณหาคำตอบจริงจากเงื่อนไขโจทย์ + ใส่ `assert` ครบ 4 ด้าน: (ก) กรองโดเมนแล้ว `assert len(valid_sols) == 1` (ข) แก้ทุกเงื่อนไขเป็นระบบสมการเดียวกันแล้ว `assert` ว่าไม่ขัดแย้งกัน (ค) `assert` นิยามคณิตศาสตร์ (เช่น ลิมิตซ้าย=ขวา=f(c), det!=0) (ง) `assert len(ANSWER.free_symbols) == 0` ห้ามติดตัวแปรอิสระ (ห้าม hardcode `ANSWER = ...` และห้ามใส่หมายเลขตัวเลือก 1–5 ลงใน `ANSWER`)
+{rule_7}
 {_style_guide_prompt_block(slot.question_format)}
 """
 
@@ -545,7 +634,17 @@ def generate_verified_slot(
             f"[gen] slot={slot.slot_number} ({slot.sub_skill_id}) provider={provider}:{model_name} attempt={attempt + 1}/{effective_retries + 1}...",
             flush=True,
         )
-        if last_error:
+        if last_error and seed_obj is not None:
+            locked_hint = ""
+            if slot.question_format == QuestionFormat.MCQ_5 and attempt <= 2:
+                det_ch, det_ans = build_deterministic_mcq_choices(seed_obj.exact_answer, slot.chapter_id)
+                locked_hint = f"\nแนะนำให้ใช้ตัวเลือกที่ตรงกับคำตอบนี้: choices_latex={det_ch}, answer='{det_ans}'"
+            retry_hint = (
+                f"\n\nรอบก่อนไม่ผ่านการตรวจเพราะ: {last_error}\n"
+                f"ใช้ตัวเลขของ SymPy-First Seed ให้ครบทุกตัว และคำตอบที่ถูกต้องของโจทย์นี้คือ `{seed_obj.exact_answer}` "
+                f"จงแก้ `stem_latex`, `choices_latex`, `answer` และ `solution_steps_th` ให้ตรงกับค่านี้{locked_hint}"
+            )
+        elif last_error:
             if last_computed and attempt <= 2:
                 locked_hint = ""
                 if slot.question_format == QuestionFormat.MCQ_5:
@@ -593,75 +692,60 @@ def generate_verified_slot(
             time.sleep(0.1)
             continue
         check_cancelled(cancel_event)
-        # True Neuro-Symbolic Lock for Local Ollama: Python/SymPy owns sympy_code, choices_latex,
-        # and answer 100%, while Stem Integrity Gate guarantees the LLM kept every seed number intact.
+        # Local Ollama with a seed: Python owns the choices and the key; the LLM only writes the wording.
         if provider == "ollama" and seed_obj is not None and locked_answer is not None and locked_choices is not None:
-            stem_ok, stem_err = verify_seed_numbers_in_stem(seed_obj, draft.stem_latex)
-            if not stem_ok:
-                last_error = stem_err or "Stem altered seed parameters"
-                run_log.bump("stem_gate_fail")
-                print(f"[gen] slot={slot.slot_number} RETRY (StemGate): {last_error}", flush=True)
-                time.sleep(0.1)
-                continue
-            draft = draft.model_copy(
-                update={
-                    "sympy_code": seed_obj.sympy_code,
-                    "choices_latex": list(locked_choices),
-                    "answer": locked_answer,
-                }
-            )
+            draft = draft.model_copy(update={"choices_latex": list(locked_choices), "answer": locked_answer})
         set_ai_activity(
             "working",
-            f"รัน SymPy ตรวจคำตอบข้อ {slot.slot_number}",
-            f"เช็กสมการ + 5 Global Gates + LaTeX ({ctx['chapter_th']})",
+            f"ตรวจคำตอบข้อ {slot.slot_number}",
+            f"เทียบกับคำตอบของ seed + LaTeX + ตัวเลือก ({ctx['chapter_th']})",
         )
-        # Anti-Copy Guard: ensure generated stem didn't copy retrieved past-exam reference
-        if rag_stems and is_too_similar_to_reference(draft.stem_latex, rag_stems, threshold=0.60):
-            last_error = "โจทย์คล้ายกับตัวอย่างอ้างอิงในคลังข้อสอบเก่ามากเกินไป กรุณาเปลี่ยนสถานการณ์และโครงสร้างสมการใหม่ทั้งหมด"
-            run_log.bump("anti_copy_reject")
-            print(f"[gen] slot={slot.slot_number} RETRY (Past-Exam Anti-Copy Guard)", flush=True)
-            time.sleep(0.1)
-            continue
-        ver = verify_generated_question(
-            stem_latex=draft.stem_latex,
-            question_format=slot.question_format,
-            choices_latex=draft.choices_latex,
-            expected_answer=draft.answer,
-            sympy_code=draft.sympy_code,
-            historical_stems=historical_stems,
-            solution_steps_th=draft.solution_steps_th,
-            chapter_id=slot.chapter_id,
-            session_stems=session_stems,
-            check_generated_history=True,
-        )
-        seed_swapped = False
-        if not ver.passed and seed_obj is not None and provider != "ollama":
-            # Neuro-Symbolic Fallback: if LLM's sympy_code had a syntax/runtime slip but stem preserved seed numbers,
-            # verify using the pre-verified seed_obj.sympy_code before wasting a slow retry!
-            stem_ok, _ = verify_seed_numbers_in_stem(seed_obj, draft.stem_latex)
-            if stem_ok and draft.sympy_code.strip() != seed_obj.sympy_code.strip():
-                alt_draft = draft.model_copy(update={"sympy_code": seed_obj.sympy_code})
-                alt_ver = verify_generated_question(
-                    stem_latex=alt_draft.stem_latex,
-                    question_format=slot.question_format,
-                    choices_latex=alt_draft.choices_latex,
-                    expected_answer=alt_draft.answer,
-                    sympy_code=alt_draft.sympy_code,
-                    historical_stems=historical_stems,
-                    solution_steps_th=alt_draft.solution_steps_th,
-                    chapter_id=slot.chapter_id,
-                    session_stems=session_stems,
-                    check_generated_history=True,
-                )
-                if alt_ver.passed:
-                    # The LLM's own code disagreed with its key, so it may have misread its own
-                    # question. Log the swap and never let it skip the logic audit.
-                    draft, ver = alt_draft, alt_ver
-                    seed_swapped = True
-                    run_log.bump("seed_code_swap")
+        if seed_obj is not None:
+            # Seed-first: the answer comes from our seed; the LLM's code (if any) is never executed.
+            chk = check_seeded_draft(
+                seed_obj,
+                question_format=slot.question_format,
+                stem_latex=draft.stem_latex,
+                choices_latex=draft.choices_latex,
+                expected_answer=draft.answer,
+                solution_steps_th=draft.solution_steps_th,
+                chapter_id=slot.chapter_id,
+                historical_stems=historical_stems,
+                session_stems=session_stems,
+                reference_stems=rag_stems,
+            )
+            _bump_seed_check(chk)
+            if not chk.passed:
+                last_error = chk.error or "seed-first check failed"
+                print(f"[gen] slot={slot.slot_number} RETRY (seed-first {chk.gate}): {last_error}", flush=True)
+                time.sleep(0.1)
+                continue
+            draft = draft.model_copy(update={"sympy_code": seed_obj.sympy_code})
+            ver = _seed_check_to_result(chk, draft)
+        else:
+            # Only reachable with ALLOW_LLM_CODE=1 on a local machine (see src/seed_first.py).
+            if rag_stems and is_too_similar_to_reference(draft.stem_latex, rag_stems, threshold=0.60):
+                last_error = "โจทย์คล้ายกับตัวอย่างอ้างอิงในคลังข้อสอบเก่ามากเกินไป กรุณาเปลี่ยนสถานการณ์และโครงสร้างสมการใหม่ทั้งหมด"
+                run_log.bump("anti_copy_reject")
+                print(f"[gen] slot={slot.slot_number} RETRY (Past-Exam Anti-Copy Guard)", flush=True)
+                time.sleep(0.1)
+                continue
+            run_log.bump("llm_code_exec")
+            ver = verify_generated_question(
+                stem_latex=draft.stem_latex,
+                question_format=slot.question_format,
+                choices_latex=draft.choices_latex,
+                expected_answer=draft.answer,
+                sympy_code=draft.sympy_code,
+                historical_stems=historical_stems,
+                solution_steps_th=draft.solution_steps_th,
+                chapter_id=slot.chapter_id,
+                session_stems=session_stems,
+                check_generated_history=True,
+            )
         if ver.passed:
             # Skip redundant LLM Logic Audit on Local Ollama (SymPy + 5 Global Gates already enforce correctness)
-            needs_llm_audit = (provider != "ollama") and ((seed_obj is None) or (attempt > 0) or seed_swapped)
+            needs_llm_audit = (provider != "ollama") and ((seed_obj is None) or (attempt > 0))
             if needs_llm_audit:
                 audit_map = audit_math_logic_batch(
                     [(slot, draft)],
@@ -692,7 +776,7 @@ def generate_verified_slot(
                         "audit": audit_state,
                         "seeded": seed_obj is not None,
                         "seed_archetype": seed_obj.archetype_id if seed_obj is not None else "",
-                        "seed_swap": seed_swapped,
+                        "answer_source": "seed" if seed_obj is not None else "llm_code",
                     },
                 )
             run_log.bump("audit_reject")
@@ -846,7 +930,12 @@ def generate_verified_batch(
     batch_used = used_archetypes if used_archetypes is not None else set()
     batch_rag_ids: set[str] = set()
     rag_stems_by_slot: dict[int, list[str]] = {}
+    resolved_slots: list[ExamSlot] = []
     for idx, slot in enumerate(batch_slots, start=1):
+        slot, seed_obj = _resolve_seed(slot, difficulty_level, batch_used)
+        if seed_obj is None and not llm_code_allowed():
+            raise _no_seed_error(slot)
+        resolved_slots.append(slot)
         ctx = _lookup_curriculum_context(slot.chapter_id, slot.sub_skill_id)
         ctxs[slot.slot_number] = ctx
         traps = trap_bank.get(slot.sub_skill_id, []) or ctx["classic_traps"]
@@ -855,13 +944,6 @@ def generate_verified_batch(
             f"mcq_5 (5 ตัวเลือกเรียงจากน้อยไปมาก ห้ามมีคำภาษาไทยในตัวเลือก, วางคำตอบที่ถูกไว้ที่ตัวเลือกที่ '{target_pos}')"
             if slot.question_format == QuestionFormat.MCQ_5
             else "numeric Part 2 (choices_latex=[], คำตอบต้องเป็นจำนวนไม่ติดลบ 0<=ans<=9999.99 ทศนิยม<=2ตำแหน่ง ห้ามติดลบ ห้ามเศษส่วน /)"
-        )
-        seed_obj = _pick_seed_for_slot(
-            slot.chapter_id,
-            slot.question_format,
-            difficulty_level=difficulty_level,
-            exclude_archetypes=batch_used,
-            sub_skill_id=slot.sub_skill_id,
         )
         if seed_obj is not None:
             seeded_slots.add(slot.slot_number)
@@ -884,10 +966,10 @@ def generate_verified_batch(
             trap_s = str(ex.get("key_trap") or "").strip()
             rag_hint = f" | ข้อสอบเก่าอ้างอิง [ปี {yr}] (ห้ามลอก ให้ดัดแปลงใหม่): {snip}" + (f" (จุดหลอก: {trap_s})" if trap_s else "")
         seed_hint = (
-            f" | SymPy-Seed (ใช้ตัวเลขนี้ได้ตรงๆ): {seed_obj.params_description_th} "
-            f"| sympy_code_ref: {seed_obj.sympy_code.replace(chr(10), '; ')}"
+            f" | SymPy-Seed (บังคับใช้ตัวเลขทุกตัว ห้ามเปลี่ยน): {seed_obj.params_description_th} "
+            f"| คำตอบที่ถูก = {seed_obj.exact_answer} (sympy_code ให้เป็นสตริงว่าง)"
             if seed_obj
-            else ""
+            else " | ไม่มี SymPy-Seed: ต้องเขียน sympy_code เอง"
         )
         spec_blocks.append(
             f"{idx}) ข้อที่ {slot.slot_number} | บท: {ctx['chapter_th']} ({slot.chapter_id}) | ทักษะ: {slot.sub_skill_id} "
@@ -895,6 +977,19 @@ def generate_verified_batch(
             f"| {div_hint} | กฎลอจิกบทนี้: {_chapter_guard_hint(slot.chapter_id)}{seed_hint}{rag_hint}"
         )
 
+    batch_slots = resolved_slots
+    if len(seeded_slots) == len(batch_slots):
+        rule_4 = (
+            "4. ทุกข้อมี SymPy-Seed: ใช้ตัวเลขของ seed ให้ครบทุกตัว ให้ `answer` (และตัวเลือกที่ถูก) เท่ากับคำตอบของ seed "
+            "ตัวเลือกห้ามเท่ากันทางคณิตศาสตร์ (เช่น 0.5 กับ 1/2) ไม่ต้องเขียน `sympy_code` (ส่งเป็นสตริงว่าง) "
+            'และ **ห้ามแก้ตัวเลขโจทย์หรือเขียน "ขออภัย/ปรับโจทย์" ใน `solution_steps_th` เด็ดขาด!**'
+        )
+    else:
+        rule_4 = (
+            "4. ข้อที่มี SymPy-Seed: ใช้ตัวเลขของ seed ครบทุกตัว ให้ `answer` เท่ากับคำตอบของ seed และส่ง `sympy_code` เป็นสตริงว่าง; "
+            "ข้อที่ไม่มี seed: `sympy_code` ต้องใช้ `sp` (sympy) คำนวณค่าคำตอบจริงแล้วกำหนดลงตัวแปร `ANSWER` "
+            '(ห้ามใส่หมายเลขตัวเลือก 1–5 ลงใน `ANSWER`) และ **ห้ามแก้ตัวเลขโจทย์หรือเขียน "ขออภัย/ปรับโจทย์" ใน `solution_steps_th` เด็ดขาด!**'
+        )
     prompt = rf"""คุณคือผู้ออกข้อสอบ A-Level คณิตศาสตร์ประยุกต์ 1 รหัสวิชา 61 (สสวท. หลักสูตร 2560) สำหรับปี 2570
 จงสร้างโจทย์ใหม่ 100% จำนวน {len(batch_slots)} ข้อ ตามโหมดความยาก: {diff_prof['directive']}
 เรียงตามลำดับสเปกด้านล่างในฟิลด์ `items` (ต้องครบ {len(batch_slots)} ข้อ):
@@ -904,7 +999,7 @@ def generate_verified_batch(
 1. ห้ามใช้เนื้อหานอกหลักสูตร 2560 (ห้ามใช้โลปิตาล, กำหนดการเชิงเส้น, ทฤษฎีจำนวนแบบเก่า)
 2. คำตอบต้องเป็นค่าตัวเลขเดี่ยวที่แน่นอน ห้ามใช้ช่วง `(a, b)` / `\\infty` หรือข้อความภาษาไทยในตัวเลือก; และสำหรับข้อ `numeric` (Part 2 ระบายตัวเลข) คำตอบต้องอยู่ในช่วง `0 <= ans <= 9999.99` ทศนิยมไม่เกิน 2 ตำแหน่ง ห้ามติดลบและห้ามเป็นเศษส่วน `/` เด็ดขาด
 3. ประเมิน `difficulty_stars` 1–5 ดาวให้ตรงความยากจริง (เป้าหมาย {diff_prof['target_stars']})
-4. `sympy_code` ต้องใช้ `sp` (sympy) คำนวณค่าคำตอบทางคณิตศาสตร์จริงแล้วกำหนดลงตัวแปร `ANSWER` (ห้ามใส่หมายเลขตัวเลือก 1–5 ลงใน `ANSWER`) และ **ห้ามแก้ตัวเลขโจทย์หรือเขียน "ขออภัย/ปรับโจทย์" ใน `solution_steps_th` เด็ดขาด!**
+{rule_4}
 """
 
     verified_by_slot: dict[int, dict] = {}
@@ -940,61 +1035,60 @@ def generate_verified_batch(
         for slot, raw_draft in zip(batch_slots, batch_draft.items):
             draft = _sanitize_draft(raw_draft)
             slot_rag_stems = rag_stems_by_slot.get(slot.slot_number, [])
-            if slot_rag_stems and is_too_similar_to_reference(draft.stem_latex, slot_rag_stems, threshold=0.60):
-                run_log.bump("anti_copy_reject")
-                print(f"[gen-batch] slot={slot.slot_number} SKIP (Past-Exam Anti-Copy Guard) -> will repair", flush=True)
-                continue
-            ver = verify_generated_question(
-                stem_latex=draft.stem_latex,
-                question_format=slot.question_format,
-                choices_latex=draft.choices_latex,
-                expected_answer=draft.answer,
-                sympy_code=draft.sympy_code,
-                historical_stems=historical_stems,
-                solution_steps_th=draft.solution_steps_th,
-                chapter_id=slot.chapter_id,
-                session_stems=list(batch_seen_stems),
-                check_generated_history=True,
-            )
             seed_ref = seed_by_slot.get(slot.slot_number)
-            swapped = False
-            if not ver.passed and seed_ref is not None:
-                stem_ok, _ = verify_seed_numbers_in_stem(seed_ref, draft.stem_latex)
-                if stem_ok and draft.sympy_code.strip() != seed_ref.sympy_code.strip():
-                    alt_draft = draft.model_copy(update={"sympy_code": seed_ref.sympy_code})
-                    alt_ver = verify_generated_question(
-                        stem_latex=alt_draft.stem_latex,
-                        question_format=slot.question_format,
-                        choices_latex=alt_draft.choices_latex,
-                        expected_answer=alt_draft.answer,
-                        sympy_code=alt_draft.sympy_code,
-                        historical_stems=historical_stems,
-                        solution_steps_th=alt_draft.solution_steps_th,
-                        chapter_id=slot.chapter_id,
-                        session_stems=list(batch_seen_stems),
-                        check_generated_history=True,
-                    )
-                    if alt_ver.passed:
-                        draft, ver = alt_draft, alt_ver
-                        swapped = True
-                        run_log.bump("seed_code_swap")
+            if seed_ref is not None:
+                # Seed-first: compare with the seed's answer; never run the LLM's code.
+                chk = check_seeded_draft(
+                    seed_ref,
+                    question_format=slot.question_format,
+                    stem_latex=draft.stem_latex,
+                    choices_latex=draft.choices_latex,
+                    expected_answer=draft.answer,
+                    solution_steps_th=draft.solution_steps_th,
+                    chapter_id=slot.chapter_id,
+                    historical_stems=historical_stems,
+                    session_stems=list(batch_seen_stems),
+                    reference_stems=slot_rag_stems,
+                )
+                _bump_seed_check(chk)
+                if chk.passed:
+                    draft = draft.model_copy(update={"sympy_code": seed_ref.sympy_code})
+                ver = _seed_check_to_result(chk, draft)
+            else:
+                if slot_rag_stems and is_too_similar_to_reference(draft.stem_latex, slot_rag_stems, threshold=0.60):
+                    run_log.bump("anti_copy_reject")
+                    print(f"[gen-batch] slot={slot.slot_number} SKIP (Past-Exam Anti-Copy Guard) -> will repair", flush=True)
+                    continue
+                run_log.bump("llm_code_exec")
+                ver = verify_generated_question(
+                    stem_latex=draft.stem_latex,
+                    question_format=slot.question_format,
+                    choices_latex=draft.choices_latex,
+                    expected_answer=draft.answer,
+                    sympy_code=draft.sympy_code,
+                    historical_stems=historical_stems,
+                    solution_steps_th=draft.solution_steps_th,
+                    chapter_id=slot.chapter_id,
+                    session_stems=list(batch_seen_stems),
+                    check_generated_history=True,
+                )
+                if not ver.passed:
+                    run_log.bump("sympy_fail")
             if ver.passed:
                 batch_seen_stems.append(draft.stem_latex)
-                sympy_passed.append((slot, draft, ver, swapped))
+                sympy_passed.append((slot, draft, ver, False))
             else:
-                run_log.bump("sympy_fail")
                 print(
-                    f"[gen-batch] slot={slot.slot_number} failed SymPy/Quality ({ver.error}) -> repairing solo",
+                    f"[gen-batch] slot={slot.slot_number} failed checks ({ver.error}) -> repairing solo",
                     flush=True,
                 )
 
-        # Option A (Selective Audit): SymPy-First items that passed all 5 Global SymPy Gates +
-        # Quality Gates are accepted directly (~50% lower API quota/cost). Unseeded items and
-        # seeded items whose own SymPy code was swapped for the seed's code need the LLM Logic
-        # Audit; failed items still enter solo repair + audit.
+        # Seeded items that passed every seed-first gate are accepted directly (the audit for them
+        # comes in plan B step 2). Unseeded items (ALLOW_LLM_CODE=1 only) need the LLM logic audit;
+        # failed items go to solo repair.
         audit_candidates: list[tuple[ExamSlot, GeneratedQuestionDraft, object, bool]] = []
         for slot, draft, ver, swapped in sympy_passed:
-            if slot.slot_number in seeded_slots and not swapped:
+            if slot.slot_number in seeded_slots:
                 GLOBAL_STEM_REGISTRY.register(draft.stem_latex, slot.chapter_id, slot.sub_skill_id)
                 verified_by_slot[slot.slot_number] = _format_verified_item(
                     slot,
@@ -1007,7 +1101,7 @@ def generate_verified_batch(
                         "audit": "skipped_seeded",
                         "seeded": True,
                         "seed_archetype": getattr(seed_by_slot.get(slot.slot_number), "archetype_id", ""),
-                        "seed_swap": False,
+                        "answer_source": "seed",
                     },
                 )
             else:
@@ -1037,7 +1131,7 @@ def generate_verified_batch(
                             "audit": "passed",
                             "seeded": slot.slot_number in seeded_slots,
                             "seed_archetype": getattr(seed_by_slot.get(slot.slot_number), "archetype_id", ""),
-                            "seed_swap": swapped,
+                            "answer_source": "seed" if slot.slot_number in seeded_slots else "llm_code",
                         },
                     )
                 else:
