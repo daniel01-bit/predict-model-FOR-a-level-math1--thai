@@ -324,9 +324,11 @@ def test_run_log_redacts_api_keys(results_tmp):
 
 
 def test_backtest_runs_from_committed_metadata_only():
-    """A fresh clone has no data/parsed/; the committed metadata must reproduce the backtest."""
+    """A fresh clone has no data/parsed/; the committed metadata (+ hand-labelled extra rows) must reproduce the backtest."""
+    from src.backtest import load_extra_metadata, merge_unique
+
     root = Path(__file__).resolve().parent.parent
-    qs = load_metadata_dataset(root / "data" / "metadata" / "exam_metadata.jsonl")
+    qs = merge_unique(load_metadata_dataset(root / "data" / "metadata" / "exam_metadata.jsonl"), load_extra_metadata())
     assert len(qs) > 100
     report = run_walk_forward_ablation(qs, test_years_be=[2566, 2567, 2568, 2569])
     committed = json.loads((root / "data" / "reports" / "ablation_backtest.json").read_text(encoding="utf-8"))

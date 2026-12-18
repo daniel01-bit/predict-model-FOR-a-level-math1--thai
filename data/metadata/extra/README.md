@@ -9,3 +9,12 @@ primary_chapter, secondary_chapters, sub_skills`.
 - `sub_skills` must be ids from `config/syllabus_2560.json`.
 - These rows are always added to the forecast and survive `python -m src.pipeline export-metadata`.
 - `tests/test_year_weighting.py` checks every row.
+
+## Current files (2026-12-18)
+
+- `saman_rathcenter.jsonl`: วิชาสามัญ คณิตศาสตร์ 1, 2561–2564, 115 items.
+- `onet_rathcenter.jsonl`: O-NET คณิตศาสตร์ ม.6, 2563–2565, 91 items.
+
+Source: Rath Center's education copies (rathcenter.com, `asset/pdf/alevel1/Ctms1YYMM.pdf`, `asset/pdf/onet/ONETYYMM.pdf`).
+Labelled by Claude from the PDF text, with no LLM API calls and no human check yet. Items on deprecated topics
+(GCD/LCM, divisibility) and data-presentation items with no matching sub-skill were left out.
