@@ -15,7 +15,7 @@ from pathlib import Path
 from src.run_log import LLM_ROLES, runs_dir
 
 # Counters that are not gate outcomes (they are reported elsewhere or are bookkeeping).
-_NON_GATE_PREFIXES = ("llm_calls", "solo_attempts", "pool_hits", "seed_matched")
+_NON_GATE_PREFIXES = ("llm_calls", "solo_attempts", "pool_hits", "seed_matched", "rate_limit")
 
 
 def _read_runs(directory: Path) -> tuple[list[dict], list[dict]]:
@@ -66,6 +66,8 @@ def _summarise(runs: list[dict], items: list[dict]) -> dict:
             out["seconds_per_item"] = round(sum(float(r.get("duration_s") or 0) for r in ok) / n_items, 2)
         total_calls = sum(int(r.get("n_llm_calls") or 0) for r in ok)
         out["llm_calls_per_run"] = round(total_calls / len(ok), 2)
+        wait_ms = sum(int(r.get("n_rate_limit_wait_ms") or 0) for r in ok)
+        out["rate_limit_wait_s_per_run"] = round(wait_ms / 1000.0 / len(ok), 2)
         if n_items:
             out["llm_calls_per_item"] = round(total_calls / n_items, 3)
 
@@ -157,7 +159,8 @@ def render_markdown(report: dict) -> str:
         lines.append(
             f"seconds/run={_fmt(s.get('seconds_per_run'))}, seconds/item={_fmt(s.get('seconds_per_item'))}, "
             f"LLM calls/run={_fmt(s.get('llm_calls_per_run'))}, LLM calls/item={_fmt(s.get('llm_calls_per_item'))}, "
-            f"first-try pass={_fmt(s.get('first_try_pass_rate'))}"
+            f"first-try pass={_fmt(s.get('first_try_pass_rate'))}, "
+            f"rate-limit wait s/run={_fmt(s.get('rate_limit_wait_s_per_run'))}"
         )
         lines.append("")
         roles = [r for r in (*LLM_ROLES, "unknown") if any(r in v for v in s["calls_by_model"].values())]

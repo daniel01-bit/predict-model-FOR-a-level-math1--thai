@@ -2,6 +2,7 @@
 
 Includes:
 - One-time .env loading and thread-safe genai.Client connection caching
+- Client-side RPM limiter per (provider, model, key) (src/rate_limiter.py, LLM_RPM, default 12)
 - Per-model Circuit Breaker (cooldown on 429/503) + gentle pacing to prevent RPM storms
 - OpenAI reasoning model (o1/o3/o4) temperature handling
 - Anthropic 8192 max_tokens for 5-question batch JSON
@@ -27,6 +28,7 @@ from google.genai import types
 from pydantic import BaseModel
 
 from src import run_log
+from src.rate_limiter import GLOBAL_LIMITER
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -596,10 +598,13 @@ def _post_with_retry(
     timeout_seconds: float,
     max_retries: int = 2,
     cancel_event: threading.Event | None = None,
+    rate_key: tuple[str, str, str | None] | None = None,
 ) -> requests.Response:
     last_exc: Exception | None = None
     for attempt in range(max_retries + 1):
         check_cancelled(cancel_event)
+        if rate_key is not None:
+            GLOBAL_LIMITER.acquire(*rate_key, cancel_event=cancel_event)
         try:
             resp = requests.post(url, headers=headers, json=payload, timeout=timeout_seconds)
             if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
@@ -657,6 +662,8 @@ def generate_structured_json(
         global _GEMINI_PACE_SECONDS
         for attempt in range(3):
             check_cancelled(cancel_event)
+            # Client-side RPM limit per (provider, model, key) before the request, 429 handling below stays.
+            GLOBAL_LIMITER.acquire("gemini", model, api_key, cancel_event=cancel_event)
             _pace_dispatch(_GEMINI_PACE_SECONDS)
             check_cancelled(cancel_event)
             set_ai_activity(
@@ -761,6 +768,7 @@ def generate_structured_json(
             payload=build_openai_payload(model, json_prompt, temperature),
             timeout_seconds=timeout_seconds,
             cancel_event=cancel_event,
+            rate_key=(provider, model, api_key),
         )
         content = resp.json()["choices"][0]["message"]["content"]
         return schema_cls.model_validate_json(_extract_json_block(content))
@@ -784,6 +792,7 @@ def generate_structured_json(
             },
             timeout_seconds=timeout_seconds,
             cancel_event=cancel_event,
+            rate_key=("anthropic", model, api_key),
         )
         content = resp.json()["content"][0]["text"]
         return schema_cls.model_validate_json(_extract_json_block(content))
