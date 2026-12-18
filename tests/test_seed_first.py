@@ -83,7 +83,7 @@ def no_exec(monkeypatch, tmp_path):
             calls["audit_prompts"].append(prompt)
             nums = [int(x.split("]")[0]) for x in prompt.split("[ข้อที่ ")[1:]]
             return generator.LogicAuditBatch(
-                audits=[generator.LogicAuditItem(slot_number=n, logically_valid=True) for n in nums]
+                audits=[generator.LogicAuditItem(slot_number=n, logically_valid=True, computed_answer="31") for n in nums]
             )
         calls["prompts"].append(prompt)
         if schema_cls is generator.GeneratedQuestionDraft:
@@ -182,7 +182,7 @@ def test_allow_llm_code_runs_old_path_locally_only(monkeypatch, tmp_path):
         generator,
         "generate_structured_json",
         lambda provider, model, prompt, schema_cls, **k: (
-            generator.LogicAuditBatch(audits=[generator.LogicAuditItem(slot_number=1, logically_valid=True)])
+            generator.LogicAuditBatch(audits=[generator.LogicAuditItem(slot_number=1, logically_valid=True, computed_answer="31")])
             if schema_cls is generator.LogicAuditBatch
             else _draft(code="ANSWER = sp.Integer(25) + 6")
         ),
@@ -197,10 +197,10 @@ def test_allow_llm_code_runs_old_path_locally_only(monkeypatch, tmp_path):
     assert seed_first.llm_code_allowed() is False
 
 
-def test_seeded_first_try_still_skips_audit_in_step_1(no_exec):
+def test_seeded_first_try_is_audited_in_step_2(no_exec):
     item = generator.generate_verified_slot(_slot(), [], [], provider="gemini", model_name="m", max_retries=1)
-    assert no_exec["audit_prompts"] == []
-    assert item["gate_trace"]["audit"] == "skipped_seeded"
+    assert len(no_exec["audit_prompts"]) == 1
+    assert item["gate_trace"]["audit"] == "passed"
 
 
 # ----------------------------------------------------------------------------- gates
@@ -311,7 +311,10 @@ def test_audit_sees_only_question_choices_and_answer(no_exec):
 def test_audit_target_default_override_and_missing_key(monkeypatch):
     monkeypatch.delenv("AUDIT_PROVIDER", raising=False)
     monkeypatch.delenv("AUDIT_MODEL", raising=False)
-    assert generator.audit_target("gemini", "m") == ("gemini", "m")
+    # Gemini writer: a different free-tier Gemini model by default
+    assert generator.audit_target("gemini", "m") == ("gemini", "gemini-3.1-flash-lite")
+    assert generator.audit_target("gemini", "gemini-3.1-flash-lite") == ("gemini", "gemini-3.5-flash-lite")
+    assert generator.audit_target("openai", "m") == ("openai", "m")
 
     monkeypatch.setenv("AUDIT_MODEL", "m2")
     assert generator.audit_target("gemini", "m") == ("gemini", "m2")

@@ -93,7 +93,7 @@ DIFFICULTY_LEVEL_PROFILES: dict[int, dict] = {
 
 
 # Bump this whenever a generation/audit prompt changes, so run logs can compare prompt versions.
-PROMPT_VERSION = "2026-12-18.1"  # plan B: seeded prompts no longer ask for sympy_code
+PROMPT_VERSION = "2026-12-18.2"  # plan B step 2: audit prompt asks for computed_answer
 
 
 def audit_fail_open() -> bool:
@@ -101,17 +101,43 @@ def audit_fail_open() -> bool:
     return os.environ.get("AUDIT_FAIL_OPEN", "").strip() == "1"
 
 
+# Default audit model when the writer is Gemini and AUDIT_MODEL is not set: a different free-tier
+# Flash-Lite model, so the audit spends another model's quota (AI Studio limits are per project AND per
+# model) and the writer and the auditor are not the same model. See README "Logic audit".
+DEFAULT_GEMINI_AUDIT_MODELS = ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
+
+
+def default_gemini_audit_model(writer_model: str) -> str:
+    for m in DEFAULT_GEMINI_AUDIT_MODELS:
+        if m != writer_model:
+            return m
+    return writer_model
+
+
+def audit_batch_size() -> int:
+    """Items per audit call (AUDIT_BATCH_SIZE, default 15)."""
+    try:
+        return max(1, min(30, int(os.environ.get("AUDIT_BATCH_SIZE", "15"))))
+    except ValueError:
+        return 15
+
+
+AUDIT_SPLIT_DEPTH = 2  # 15 -> 8 -> 4 items per call before a broken-JSON chunk fails closed
+
+
 def audit_target(provider: str, model_name: str) -> tuple[str, str]:
     """Provider/model for the logic audit.
 
-    Default: the same model as the writer, in a fresh call that sees only the question,
-    the choices and the stated answer (never the generation conversation or the SymPy code).
-    Optional: set AUDIT_PROVIDER (and AUDIT_MODEL) to audit with a different model. If that
-    provider has no API key in this session, the writer's model is used instead.
+    Gemini writer, no override: a different free-tier Gemini model (``DEFAULT_GEMINI_AUDIT_MODELS``).
+    Other providers: the writer's model in a fresh call. ``AUDIT_PROVIDER`` / ``AUDIT_MODEL`` override
+    both; if that provider has no API key in this session, the writer's model is used instead.
+    The auditor sees only the question, the choices and the stated answer.
     """
     alt_provider = os.environ.get("AUDIT_PROVIDER", "").strip()
     alt_model = os.environ.get("AUDIT_MODEL", "").strip()
     if not alt_provider and not alt_model:
+        if provider == "gemini":
+            return provider, default_gemini_audit_model(model_name)
         return provider, model_name
     alt_provider = alt_provider or provider
     if alt_provider != provider and alt_provider != "ollama" and not get_api_key(alt_provider):
@@ -282,15 +308,27 @@ def _bump_seed_check(chk) -> None:
 
 class LogicAuditItem(BaseModel):
     slot_number: int
+    computed_answer: str = Field(
+        default="",
+        description="Your own final answer, solved from the stem alone: a number or LaTeX value (not a choice index).",
+    )
     logically_valid: bool = Field(
         ...,
         description="True ONLY if all mathematical conditions are non-contradictory, solvable, realistic, and choices match what the stem asks.",
     )
-    issue: str = Field(default="", description="Short reason if logically_valid is False")
+    issue: str = Field(default="", description="Short reason if logically_valid is False, or any wording problem")
 
 
 class LogicAuditBatch(BaseModel):
     audits: list[LogicAuditItem] = Field(default_factory=list)
+
+
+@dataclasses.dataclass
+class AuditVerdict:
+    ok: bool
+    issue: str = ""
+    kind: str = "ok"  # ok | invalid | mismatch | no_verdict | json_invalid | error
+    computed_answer: str = ""
 
 
 def _sanitize_draft(draft: "GeneratedQuestionDraft") -> "GeneratedQuestionDraft":
@@ -311,17 +349,10 @@ def _sanitize_draft(draft: "GeneratedQuestionDraft") -> "GeneratedQuestionDraft"
     )
 
 
-def audit_math_logic_batch(
-    candidates: list[tuple[ExamSlot, "GeneratedQuestionDraft"]],
-    provider: str,
-    model_name: str,
-    cancel_event: threading.Event | None = None,
-) -> dict[int, tuple[bool, str]]:
-    """Independent LLM mathematical logic & consistency auditor (checks contradictions, solvability, realism)."""
-    check_cancelled(cancel_event)
-    if not candidates:
-        return {}
-    provider, model_name = audit_target(provider, model_name)
+_MODEL_UNAVAILABLE_TOKENS = ("404", "NOT_FOUND", "not found", "PERMISSION_DENIED", "unavailable", "โควตารายวัน", "is not supported")
+
+
+def _audit_prompt(candidates: list[tuple[ExamSlot, "GeneratedQuestionDraft"]]) -> str:
     blocks = []
     for slot, d in candidates:
         blocks.append(
@@ -330,46 +361,145 @@ def audit_math_logic_batch(
             f"ตัวเลือก: {d.choices_latex}\n"
             f"คำตอบที่ระบุ: {d.answer}"
         )
-    audit_prompt = (
+    return (
         "คุณคือกรรมการตรวจความถูกต้องทางคณิตศาสตร์ระดับ สสวท. (เข้มงวดสูงสุด)\n"
         "ตรวจสอบโจทย์ทุกข้อด้านล่างว่ามีข้อบกพร่องเหล่านี้หรือไม่:\n"
-        "0. แก้โจทย์เองจากตัวโจทย์ก่อน โดยยังไม่ดูคำตอบที่ระบุ แล้วจึงเทียบ ถ้าคำตอบของคุณไม่ตรงกับคำตอบที่ระบุ ให้ตั้ง logically_valid=false\n"
+        "0. แก้โจทย์เองจากตัวโจทย์ก่อน โดยยังไม่ดูคำตอบที่ระบุ แล้วใส่คำตอบสุดท้ายของคุณใน `computed_answer` "
+        "เป็นค่าตัวเลขหรือ LaTeX (เช่น `12`, `\\frac{3}{4}`, `2\\sqrt{3}`) ห้ามใส่หมายเลขตัวเลือก "
+        "แล้วจึงเทียบ ถ้าคำตอบของคุณไม่ตรงกับคำตอบที่ระบุ ให้ตั้ง logically_valid=false\n"
         "1. เงื่อนไขขัดแย้งกันเองหรือเป็นไปไม่ได้ทางคณิตศาสตร์ (เช่น กำหนด x!=0 แต่สมการบังคับ x=0, กำหนดค่าเฉลี่ยและมัธยฐานที่ขัดแย้งกัน, กำหนดลิมิตไม่เท่ากับค่าฟังก์ชันแต่ให้หาความต่อเนื่อง, จุดบนไฮเพอร์โบลาตัดเส้นกำกับ)\n"
         "2. หาคำตอบไม่ได้ หรือมีหลายคำตอบที่ขัดกับโจทย์ หรือเงื่อนไขไม่ครบ (เช่น ขาดชื่อรูป/สามเหลี่ยม)\n"
         "3. ตัวเลือกไม่สอดคล้องกับสิ่งที่โจทย์ถาม (เช่น โจทย์ถามประพจน์ใดสมมูล แต่ตัวเลือกเป็นตัวเลข 1,2,3,4,5)\n"
-        "4. มีภาษาวิบัติหรือโค้ด LaTeX แตกอ่านไม่รู้เรื่อง\n"
+        "4. มีภาษาวิบัติ ภาษากำกวม หรือโค้ด LaTeX แตกอ่านไม่รู้เรื่อง (ให้บอกใน `issue`)\n"
+        "5. อยู่นอกหลักสูตร สสวท. 2560 (ให้บอกใน `issue` ว่า นอกหลักสูตร)\n"
         "ให้คืนผลตรวจครบทุกข้อในฟิลด์ `audits` โดยตั้ง `logically_valid=false` ทันทีถ้าพบข้อบกพร่องแม้แต่ข้อเดียว\n\n"
         + "\n---\n".join(blocks)
     )
+
+
+def _audit_fail_all(candidates, kind: str, issue: str) -> dict[int, AuditVerdict]:
+    if audit_fail_open():
+        print(f"[audit] warning: {issue}; AUDIT_FAIL_OPEN=1 so items pass", flush=True)
+        return {slot.slot_number: AuditVerdict(True, "", "ok") for slot, _ in candidates}
+    return {slot.slot_number: AuditVerdict(False, issue, kind) for slot, _ in candidates}
+
+
+def _audit_chunk(
+    candidates: list[tuple[ExamSlot, "GeneratedQuestionDraft"]],
+    provider: str,
+    model_name: str,
+    writer: tuple[str, str],
+    cancel_event: threading.Event | None,
+    depth: int = 0,
+) -> dict[int, LogicAuditItem | AuditVerdict]:
+    """One audit call; broken JSON -> split in half and resend (up to AUDIT_SPLIT_DEPTH), then fail closed."""
+    check_cancelled(cancel_event)
     try:
         set_ai_activity(
             "working",
             f"กำลังตรวจตรรกะภาษาไทย ({len(candidates)} ข้อ)",
-            f"ให้ {model_name} ตรวจเช็กเงื่อนไขโจทย์และตัวเลือก",
+            f"ให้ {model_name} แก้โจทย์เองแล้วเทียบคำตอบ",
         )
         with run_log.llm_role("audit"):
             res = generate_structured_json(
                 provider=provider,
                 model=model_name,
-                prompt=audit_prompt,
+                prompt=_audit_prompt(candidates),
                 schema_cls=LogicAuditBatch,
                 temperature=0.0,
-                timeout_seconds=25.0,
-                thinking_budget=64,
+                timeout_seconds=25.0 + 5.0 * len(candidates),
+                thinking_budget=64 if len(candidates) <= 5 else 128,
                 cancel_event=cancel_event,
             )
-        return {a.slot_number: (a.logically_valid, a.issue) for a in res.audits}
+        return {a.slot_number: a for a in res.audits}
     except JobCancelledError:
         raise
+    except (ValidationError, json.JSONDecodeError) as exc:
+        run_log.bump("audit_json_invalid")
+        if depth < AUDIT_SPLIT_DEPTH and len(candidates) > 1:
+            run_log.bump("audit_split")
+            mid = (len(candidates) + 1) // 2
+            print(f"[audit] broken JSON for {len(candidates)} items -> split {mid}+{len(candidates) - mid}", flush=True)
+            out = _audit_chunk(candidates[:mid], provider, model_name, writer, cancel_event, depth + 1)
+            out.update(_audit_chunk(candidates[mid:], provider, model_name, writer, cancel_event, depth + 1))
+            return out
+        return _audit_fail_all(candidates, "json_invalid", f"logic audit returned invalid JSON ({type(exc).__name__})")
     except Exception as exc:
+        msg = str(exc)
+        if (provider, model_name) != writer and any(t in msg for t in _MODEL_UNAVAILABLE_TOKENS):
+            run_log.bump("audit_model_unavailable")
+            print(f"[audit] audit model {provider}:{model_name} unavailable -> using {writer[0]}:{writer[1]}", flush=True)
+            return _audit_chunk(candidates, writer[0], writer[1], writer, cancel_event, depth)
         run_log.bump("audit_error")
-        if audit_fail_open():
-            print(f"[audit] warning: logic auditor skipped, AUDIT_FAIL_OPEN=1 ({exc})", flush=True)
-            return {slot.slot_number: (True, "") for slot, _ in candidates}
-        # Fail closed: an item the auditor never saw has not passed the audit.
         print(f"[audit] auditor unavailable -> items NOT accepted ({exc})", flush=True)
-        reason = f"logic audit unavailable ({type(exc).__name__})"
-        return {slot.slot_number: (False, reason) for slot, _ in candidates}
+        return _audit_fail_all(candidates, "error", f"logic audit unavailable ({type(exc).__name__})")
+
+
+def audit_items(
+    candidates: list[tuple[ExamSlot, "GeneratedQuestionDraft", str | None]],
+    provider: str,
+    model_name: str,
+    cancel_event: threading.Event | None = None,
+) -> dict[int, AuditVerdict]:
+    """Audit every item (fail-closed), AUDIT_BATCH_SIZE per call.
+
+    Each candidate is ``(slot, draft, expected_answer)``; ``expected_answer`` is the seed's exact answer
+    (or the computed answer of an unseeded item). The auditor's own ``computed_answer`` must equal it by
+    SymPy equivalence, otherwise the verdict is ``mismatch`` (counter ``audit_mismatch``).
+    """
+    from src.verifier import exact_equal, parse_exact
+
+    check_cancelled(cancel_event)
+    if not candidates:
+        return {}
+    a_provider, a_model = audit_target(provider, model_name)
+    size = audit_batch_size()
+    expected = {slot.slot_number: exp for slot, _, exp in candidates}
+    pairs = [(slot, d) for slot, d, _ in candidates]
+    raw: dict[int, LogicAuditItem | AuditVerdict] = {}
+    for i in range(0, len(pairs), size):
+        raw.update(_audit_chunk(pairs[i : i + size], a_provider, a_model, (provider, model_name), cancel_event))
+    out: dict[int, AuditVerdict] = {}
+    for slot, _ in pairs:
+        n = slot.slot_number
+        got = raw.get(n)
+        if isinstance(got, AuditVerdict):
+            out[n] = got
+            continue
+        if got is None:
+            out[n] = AuditVerdict(audit_fail_open(), "auditor returned no verdict for this item", "no_verdict")
+            continue
+        if not got.logically_valid:
+            out[n] = AuditVerdict(False, got.issue or "auditor marked the item invalid", "invalid", got.computed_answer)
+            continue
+        exp = expected.get(n)
+        if exp:
+            if not exact_equal(parse_exact(got.computed_answer), parse_exact(exp)):
+                run_log.bump("audit_mismatch")
+                out[n] = AuditVerdict(
+                    False,
+                    f"audit_mismatch: auditor computed {got.computed_answer!r}, seed answer is {exp!r}",
+                    "mismatch",
+                    got.computed_answer,
+                )
+                continue
+        out[n] = AuditVerdict(True, got.issue or "", "ok", got.computed_answer)
+    return out
+
+
+def audit_math_logic_batch(
+    candidates: list[tuple[ExamSlot, "GeneratedQuestionDraft"]],
+    provider: str,
+    model_name: str,
+    cancel_event: threading.Event | None = None,
+    expected_answers: dict[int, str] | None = None,
+) -> dict[int, tuple[bool, str]]:
+    """Back-compatible wrapper around :func:`audit_items`: ``{slot: (ok, issue)}``."""
+    exp = expected_answers or {}
+    res = audit_items(
+        [(s, d, exp.get(s.slot_number)) for s, d in candidates], provider, model_name, cancel_event=cancel_event
+    )
+    return {k: (v.ok, v.issue) for k, v in res.items()}
 
 
 class GeneratedQuestionDraft(BaseModel):
@@ -744,18 +874,18 @@ def generate_verified_slot(
                 check_generated_history=True,
             )
         if ver.passed:
-            # Skip redundant LLM Logic Audit on Local Ollama (SymPy + 5 Global Gates already enforce correctness)
-            needs_llm_audit = (provider != "ollama") and ((seed_obj is None) or (attempt > 0))
+            # Plan B step 2: every item that passed the code gates is audited (fail-closed), seeded or not.
+            # Local Ollama is the only exception (private use, small local models make a weak auditor).
+            needs_llm_audit = provider != "ollama"
             if needs_llm_audit:
-                audit_map = audit_math_logic_batch(
-                    [(slot, draft)],
+                verdicts = audit_items(
+                    [(slot, draft, seed_obj.exact_answer if seed_obj is not None else ver.computed_answer)],
                     provider=provider,
                     model_name=model_name,
                     cancel_event=cancel_event,
                 )
-                is_logical, logic_issue = audit_map.get(
-                    slot.slot_number, (audit_fail_open(), "auditor returned no verdict for this item")
-                )
+                v = verdicts.get(slot.slot_number) or AuditVerdict(audit_fail_open(), "auditor returned no verdict", "no_verdict")
+                is_logical, logic_issue = v.ok, v.issue
             else:
                 is_logical, logic_issue = True, ""
             if is_logical:
@@ -764,7 +894,7 @@ def generate_verified_slot(
                     f"[gen] slot={slot.slot_number} PASSED SymPy{' + Logic Audit' if needs_llm_audit else ' (SymPy-First Fast Gate)'} (ans={ver.computed_answer}, stars={draft.difficulty_stars})",
                     flush=True,
                 )
-                audit_state = "passed" if needs_llm_audit else ("skipped_local" if provider == "ollama" else "skipped_seeded")
+                audit_state = "passed" if needs_llm_audit else "skipped_local"
                 return _format_verified_item(
                     slot,
                     ctx,
@@ -909,7 +1039,7 @@ def _format_verified_item(
     }
 
 
-def generate_verified_batch(
+def _draft_batch(
     batch_slots: list[ExamSlot],
     trap_bank: dict[str, list[str]],
     historical_stems: list[str],
@@ -919,8 +1049,8 @@ def generate_verified_batch(
     used_archetypes: set[str] | None = None,
     difficulty_level: int = 1,
     exam_seen_stems: list[str] | None = None,
-) -> list[dict]:
-    """Generate a batch of up to 5 questions in ONE API call, verify each with SymPy, and repair only failed slots."""
+) -> "_BatchDraft":
+    """One generation call for up to 5 slots, then the code gates (no audit, no repair)."""
     check_cancelled(cancel_event)
     diff_prof = get_difficulty_profile(difficulty_level)
     spec_blocks = []
@@ -1002,7 +1132,8 @@ def generate_verified_batch(
 {rule_4}
 """
 
-    verified_by_slot: dict[int, dict] = {}
+    batch_seen_stems = exam_seen_stems if exam_seen_stems is not None else []
+    sympy_passed: list[tuple[ExamSlot, GeneratedQuestionDraft, object]] = []
     try:
         set_ai_activity(
             "working",
@@ -1030,8 +1161,6 @@ def generate_verified_batch(
             f"กำลังตรวจ SymPy ทั้ง {len(batch_slots)} ข้อ",
             "เช็กคำตอบจริง + โดเมน + 5 ตัวเลือกไม่ซ้ำ + LaTeX",
         )
-        sympy_passed: list[tuple[ExamSlot, GeneratedQuestionDraft, object, bool]] = []
-        batch_seen_stems = exam_seen_stems if exam_seen_stems is not None else []
         for slot, raw_draft in zip(batch_slots, batch_draft.items):
             draft = _sanitize_draft(raw_draft)
             slot_rag_stems = rag_stems_by_slot.get(slot.slot_number, [])
@@ -1076,70 +1205,13 @@ def generate_verified_batch(
                     run_log.bump("sympy_fail")
             if ver.passed:
                 batch_seen_stems.append(draft.stem_latex)
-                sympy_passed.append((slot, draft, ver, False))
+                sympy_passed.append((slot, draft, ver))
             else:
                 print(
                     f"[gen-batch] slot={slot.slot_number} failed checks ({ver.error}) -> repairing solo",
                     flush=True,
                 )
 
-        # Seeded items that passed every seed-first gate are accepted directly (the audit for them
-        # comes in plan B step 2). Unseeded items (ALLOW_LLM_CODE=1 only) need the LLM logic audit;
-        # failed items go to solo repair.
-        audit_candidates: list[tuple[ExamSlot, GeneratedQuestionDraft, object, bool]] = []
-        for slot, draft, ver, swapped in sympy_passed:
-            if slot.slot_number in seeded_slots:
-                GLOBAL_STEM_REGISTRY.register(draft.stem_latex, slot.chapter_id, slot.sub_skill_id)
-                verified_by_slot[slot.slot_number] = _format_verified_item(
-                    slot,
-                    ctxs[slot.slot_number],
-                    draft,
-                    ver,
-                    trace={
-                        "path": "batch",
-                        "attempts": 1,
-                        "audit": "skipped_seeded",
-                        "seeded": True,
-                        "seed_archetype": getattr(seed_by_slot.get(slot.slot_number), "archetype_id", ""),
-                        "answer_source": "seed",
-                    },
-                )
-            else:
-                audit_candidates.append((slot, draft, ver, swapped))
-
-        if audit_candidates:
-            audit_map = audit_math_logic_batch(
-                [(s, d) for s, d, _, _ in audit_candidates],
-                provider=provider,
-                model_name=model_name,
-                cancel_event=cancel_event,
-            )
-            for slot, draft, ver, swapped in audit_candidates:
-                ok_logic, issue = audit_map.get(
-                    slot.slot_number, (audit_fail_open(), "auditor returned no verdict for this item")
-                )
-                if ok_logic:
-                    GLOBAL_STEM_REGISTRY.register(draft.stem_latex, slot.chapter_id, slot.sub_skill_id)
-                    verified_by_slot[slot.slot_number] = _format_verified_item(
-                        slot,
-                        ctxs[slot.slot_number],
-                        draft,
-                        ver,
-                        trace={
-                            "path": "batch",
-                            "attempts": 1,
-                            "audit": "passed",
-                            "seeded": slot.slot_number in seeded_slots,
-                            "seed_archetype": getattr(seed_by_slot.get(slot.slot_number), "archetype_id", ""),
-                            "answer_source": "seed" if slot.slot_number in seeded_slots else "llm_code",
-                        },
-                    )
-                else:
-                    run_log.bump("audit_reject")
-                    print(
-                        f"[gen-batch] slot={slot.slot_number} rejected by Logic Audit ({issue}) -> repairing solo",
-                        flush=True,
-                    )
     except JobCancelledError:
         raise
     except Exception as exc:
@@ -1149,8 +1221,88 @@ def generate_verified_batch(
         run_log.bump("batch_call_failed")
         print(f"[gen-batch] batch call failed ({exc}) -> falling back to solo slots", flush=True)
 
+
     check_cancelled(cancel_event)
-    missing_slots = [s for s in batch_slots if s.slot_number not in verified_by_slot]
+    return _BatchDraft(
+        slots=list(batch_slots),
+        ctxs=ctxs,
+        seed_by_slot=seed_by_slot,
+        passed=sympy_passed,
+        seen_stems=batch_seen_stems,
+        used_archetypes=batch_used,
+    )
+
+
+@dataclasses.dataclass
+class _BatchDraft:
+    slots: list
+    ctxs: dict
+    seed_by_slot: dict
+    passed: list  # (slot, draft, VerificationResult) that passed the code gates, not audited yet
+    seen_stems: list
+    used_archetypes: set
+
+
+def _expected_answer(bd: _BatchDraft, slot: ExamSlot, ver) -> str | None:
+    seed = bd.seed_by_slot.get(slot.slot_number)
+    return seed.exact_answer if seed is not None else ver.computed_answer
+
+
+def _accept_audited(
+    pending: list[tuple["_BatchDraft", ExamSlot, GeneratedQuestionDraft, object]],
+    provider: str,
+    model_name: str,
+    cancel_event: threading.Event | None,
+) -> dict[int, dict]:
+    """Audit every pending item (AUDIT_BATCH_SIZE per call, fail-closed) and format the accepted ones."""
+    if not pending:
+        return {}
+    verdicts = audit_items(
+        [(slot, draft, _expected_answer(bd, slot, ver)) for bd, slot, draft, ver in pending],
+        provider=provider,
+        model_name=model_name,
+        cancel_event=cancel_event,
+    )
+    accepted: dict[int, dict] = {}
+    for bd, slot, draft, ver in pending:
+        v = verdicts.get(slot.slot_number)
+        if v is not None and v.ok:
+            seed = bd.seed_by_slot.get(slot.slot_number)
+            GLOBAL_STEM_REGISTRY.register(draft.stem_latex, slot.chapter_id, slot.sub_skill_id)
+            accepted[slot.slot_number] = _format_verified_item(
+                slot,
+                bd.ctxs[slot.slot_number],
+                draft,
+                ver,
+                trace={
+                    "path": "batch",
+                    "attempts": 1,
+                    "audit": "passed",
+                    "seeded": seed is not None,
+                    "seed_archetype": getattr(seed, "archetype_id", ""),
+                    "answer_source": "seed" if seed is not None else "llm_code",
+                },
+            )
+        else:
+            run_log.bump("audit_reject")
+            issue = v.issue if v is not None else "no verdict"
+            print(f"[gen-batch] slot={slot.slot_number} rejected by logic audit ({issue}) -> repairing solo", flush=True)
+    return accepted
+
+
+def _repair_missing(
+    missing_slots: list[ExamSlot],
+    trap_bank: dict[str, list[str]],
+    historical_stems: list[str],
+    provider: str,
+    model_name: str,
+    cancel_event: threading.Event | None,
+    batch_used: set[str],
+    difficulty_level: int,
+    batch_seen_stems: list[str],
+) -> dict[int, dict]:
+    verified_by_slot: dict[int, dict] = {}
+    check_cancelled(cancel_event)
     if len(missing_slots) == 1 or provider in ("ollama", "gemini"):
         for slot in missing_slots:
             check_cancelled(cancel_event)
@@ -1196,7 +1348,34 @@ def generate_verified_batch(
                 verified_by_slot[slot.slot_number] = rep_item
                 batch_seen_stems.append(rep_item.get("stem_latex", ""))
 
-    return [verified_by_slot[s.slot_number] for s in batch_slots]
+    return verified_by_slot
+
+
+def generate_verified_batch(
+    batch_slots: list[ExamSlot],
+    trap_bank: dict[str, list[str]],
+    historical_stems: list[str],
+    provider: str = "gemini",
+    model_name: str = "gemini-3.5-flash-lite",
+    cancel_event: threading.Event | None = None,
+    used_archetypes: set[str] | None = None,
+    difficulty_level: int = 1,
+    exam_seen_stems: list[str] | None = None,
+) -> list[dict]:
+    """Generate up to 5 questions in ONE call, run the code gates, audit every passed item, repair the rest."""
+    bd = _draft_batch(
+        batch_slots, trap_bank, historical_stems, provider, model_name, cancel_event,
+        used_archetypes, difficulty_level, exam_seen_stems,
+    )
+    accepted = _accept_audited([(bd, s, d, v) for s, d, v in bd.passed], provider, model_name, cancel_event)
+    missing = [s for s in bd.slots if s.slot_number not in accepted]
+    accepted.update(
+        _repair_missing(
+            missing, trap_bank, historical_stems, provider, model_name, cancel_event,
+            bd.used_archetypes, difficulty_level, bd.seen_stems,
+        )
+    )
+    return [accepted[s.slot_number] for s in bd.slots]
 
 
 def generate_mock_exam(
@@ -1357,15 +1536,16 @@ def _generate_mock_exam_impl(
     else:
         chunks = [remaining_slots[i : i + eff_batch] for i in range(0, rem_total, eff_batch)]
         completed = len(results)
-        lock = threading.Lock()
         workers = min(eff_workers, len(chunks))
         if on_progress:
             on_progress(completed, total, remaining_slots[0])
+        # Phase 1: one generation call per chunk + code gates (no audit yet).
+        drafts: list[_BatchDraft] = []
         with ThreadPoolExecutor(max_workers=workers) as pool_exec:
             future_map = {
                 submit_in_context(
                     pool_exec,
-                    generate_verified_batch,
+                    _draft_batch,
                     chunk,
                     trap_bank,
                     historical_stems,
@@ -1381,21 +1561,37 @@ def _generate_mock_exam_impl(
             try:
                 for fut in as_completed(future_map):
                     check_cancelled(cancel_event)
-                    chunk = future_map[fut]
-                    batch_items = fut.result()
-                    check_cancelled(cancel_event)
-                    if use_pool:
-                        active_pool.add_many(batch_items)
-                    with lock:
-                        results.extend(batch_items)
-                        completed += len(batch_items)
-                        done_now = completed
-                    if on_progress:
-                        on_progress(done_now, total, chunk[-1])
+                    drafts.append(fut.result())
             except JobCancelledError:
                 for f in future_map:
                     f.cancel()
                 raise
+        drafts.sort(key=lambda bd: bd.slots[0].slot_number)
+        # Phase 2: audit every passed item across chunks, AUDIT_BATCH_SIZE per call (default 15).
+        pending = [(bd, sl, d, v) for bd in drafts for sl, d, v in bd.passed]
+        accepted = _accept_audited(pending, provider, model_name, cancel_event)
+        if use_pool and accepted:
+            active_pool.add_many(list(accepted.values()))
+        results.extend(accepted.values())
+        completed += len(accepted)
+        if on_progress and accepted:
+            on_progress(completed, total, remaining_slots[-1])
+        # Phase 3: solo repair (generation + 1-item audit) for everything that failed.
+        for bd in drafts:
+            missing = [sl for sl in bd.slots if sl.slot_number not in accepted]
+            if not missing:
+                continue
+            repaired = _repair_missing(
+                missing, trap_bank, historical_stems, provider, model_name, cancel_event,
+                shared_used_archetypes, difficulty_level, shared_exam_stems,
+            )
+            items = [repaired[sl.slot_number] for sl in missing]
+            if use_pool:
+                active_pool.add_many(items)
+            results.extend(items)
+            completed += len(items)
+            if on_progress:
+                on_progress(completed, total, missing[-1])
 
     check_cancelled(cancel_event)
     results.sort(key=lambda x: x["slot_number"])
