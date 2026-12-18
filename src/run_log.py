@@ -65,17 +65,57 @@ class RunStats:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.counters: dict[str, int] = {}
+        # "provider:model" -> {role: n}; written as ``llm_calls_by_model`` in the run record.
+        self.calls_by_model: dict[str, dict[str, int]] = {}
 
     def bump(self, name: str, n: int = 1) -> None:
         with self._lock:
             self.counters[name] = self.counters.get(name, 0) + n
 
+    def record_call(self, model_key: str, role: str) -> None:
+        with self._lock:
+            per = self.calls_by_model.setdefault(model_key, {})
+            per[role] = per.get(role, 0) + 1
+
     def snapshot(self) -> dict[str, int]:
         with self._lock:
             return dict(self.counters)
 
+    def calls_snapshot(self) -> dict[str, dict[str, int]]:
+        with self._lock:
+            return {k: dict(v) for k, v in self.calls_by_model.items()}
+
 
 _CURRENT: contextvars.ContextVar[RunStats | None] = contextvars.ContextVar("run_stats", default=None)
+
+# What an LLM call is for. Set by the caller with :func:`llm_role`; read by :func:`record_llm_call`.
+LLM_ROLES = ("generate", "audit", "repair", "other")
+_ROLE: contextvars.ContextVar[str] = contextvars.ContextVar("llm_role", default="other")
+
+
+@contextmanager
+def llm_role(role: str):
+    """Tag every LLM call made inside this block (and in workers started from it) with ``role``."""
+    token = _ROLE.set(role if role in LLM_ROLES else "other")
+    try:
+        yield
+    finally:
+        _ROLE.reset(token)
+
+
+def current_llm_role() -> str:
+    return _ROLE.get()
+
+
+def record_llm_call(provider: str, model: str) -> None:
+    """Count one LLM request: ``llm_calls``, ``llm_calls_<role>`` and the per-model breakdown."""
+    stats = _CURRENT.get()
+    if stats is None:
+        return
+    role = _ROLE.get()
+    stats.bump("llm_calls")
+    stats.bump(f"llm_calls_{role}")
+    stats.record_call(f"{provider}:{model}", role)
 
 
 def bump(name: str, n: int = 1) -> None:
@@ -135,6 +175,7 @@ def write_run_log(
     items: list[dict],
     error: str | None = None,
     out_dir: Path | None = None,
+    calls_by_model: dict[str, dict[str, int]] | None = None,
 ) -> Path | None:
     """Write one run as JSONL. Never raises: logging must not break exam generation."""
     try:
@@ -158,6 +199,10 @@ def write_run_log(
             run_rec["seconds_per_item"] = round(run_rec["duration_s"] / len(items), 2)
             if "llm_calls" in counters:
                 run_rec["llm_calls_per_item"] = round(counters["llm_calls"] / len(items), 2)
+        if calls_by_model is None and _CURRENT.get() is not None:
+            calls_by_model = _CURRENT.get().calls_snapshot()
+        if calls_by_model:
+            run_rec["llm_calls_by_model"] = calls_by_model
         if error:
             run_rec["error"] = redact(error)[:500]
         stamp = datetime.fromtimestamp(started_at, timezone.utc).strftime("%Y-%m-%d_%H%M%S")
