@@ -20,7 +20,7 @@
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
 | Size | ~16,000 lines of Python (including tests) |
-| Tests | 223 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-first answer checks (LLM code is never executed for a seeded slot, SymPy equivalence, duplicate-value choices, fallback when a slot has no seed), batch logic audit (15 per call, split on broken JSON, fail-closed, auditor answer vs seed answer), sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels), question diversity (seed number ranges, cross-run seed memory, sub-skill sampling), year weighting and source kinds, LLM call report; no test measures question quality |
+| Tests | 236 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-first answer checks (LLM code is never executed for a seeded slot, SymPy equivalence, duplicate-value choices, fallback when a slot has no seed), batch logic audit (15 per call, split on broken JSON, fail-closed, auditor answer vs seed answer), structured failure records and the failure report, sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels), question diversity (seed number ranges, cross-run seed memory, sub-skill sampling), year weighting and source kinds, LLM call report; no test measures question quality |
 | Question quality | **Not measured yet.** The rating tools are ready (`eval/RUBRIC.md`, `eval-sheet`, `eval-report`), but no human ratings have been collected, so no figure exists for how many generated questions are correct, clear, or on-level |
 | Quality pilot | **Planned, not rated yet.** First step: 20 generated questions (+5 real past-exam questions mixed in blind) rated by the author alone ([ROADMAP.md](ROADMAP.md), Phase 1 step 0). Any figure from it will be labeled **"pilot, 1 rater, n=20, 95% CI"**: the CI is wide and one rater gives no Cohen's κ. The 120-item, 2–3-rater study remains the goal. Star ratings from the public Streamlit site are not used as quality evidence |
 | Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
@@ -100,7 +100,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 223 tests
+python -m pytest -q         # 236 tests
 python -m src.pipeline diversity-report   # offline repetition check, no API calls
 ```
 
@@ -127,6 +127,7 @@ Everything is written under `results/` and shown in the app's **DASHBOARD** page
 | Human ratings of question quality | `eval/ratings/*.csv` → `results/quality_report.json` | `eval-sheet`, rate with `eval/RUBRIC.md`, then `eval-report` |
 | Forecast vs the real exam | `results/forecast_2570/` | Frozen now (`prediction_frozen.json`); after the exam fill `actual.csv` and run `score-forecast` |
 | LLM calls per run by model and role (generate / audit / repair), how often each gate rejects (per 100 accepted items), seed-code swaps, time per run | `python -m src.pipeline call-report` | Reads `results/runs/*.jsonl`, split by `prompt_version` (`--group-by`), `--json out.json` saves the numbers. Logs from before 2026-12-18 only have a total, shown as role `unknown` |
+| Every rejected draft (code gate, audit, broken JSON, anti-copy): one record with a fixed category (`NUMBERS_CHANGED`, `KEY_MISMATCH`, `ASKED_WRONG_QUANTITY`, `DUPLICATE_CHOICES`, `LATEX_BROKEN`, `OFF_SYLLABUS`, `AMBIGUOUS_WORDING`, `COPY_TOO_CLOSE`, `JSON_INVALID`, `OTHER`), chapter, sub-skill, seed archetype, short reason, model, prompt version, lessons hash and the first 160 characters of the AI-written stem; time rounded to the hour | `results/failures/*.jsonl` | Automatic. `python -m src.pipeline failure-report` prints category × sub-skill × seed archetype × prompt version, the top 10 failing spots and failures per 100 accepted items (by prompt version and by lessons hash). User problem reports are only **counted** by category and topic; their comments are never copied into failures or lessons |
 | What changed and whether it helped | `results/experiments.csv` | `python -m src.pipeline log-experiment --change ...` or the dashboard form |
 
 Streamlit Cloud wipes its disk on restart: download the run logs from the dashboard, or run evaluations locally.
@@ -168,6 +169,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 
 | Date | Change |
 | :--- | :--- |
+| 2026-12-18 | Plan B step 3: one structured record per rejected draft in `results/failures/*.jsonl` (fixed categories, no user data, time rounded to the hour) and `python -m src.pipeline failure-report` (category × sub-skill × seed archetype × prompt version, top 10, failures per 100 items, user reports counted by category/topic only) |
 | 2026-12-18 | Plan B step 2: every item is logic-audited (no seeded skip), fail-closed; the auditor returns `computed_answer` + `issue` and a mismatch with the seed answer is rejected (`audit_mismatch`); `AUDIT_BATCH_SIZE` (default 15) across chunks, broken JSON split in half up to 2 times; Gemini audits with a different free-tier model by default (`gemini-3.1-flash-lite`), falling back to the writer (`audit_model_unavailable`); single-question mode audits 1 item; `PROMPT_VERSION` 2026-12-18.2 |
 | 2026-12-18 | Plan B step 1, seed-first: a seeded slot's answer comes only from our seed code and the LLM's code is never executed; key vs seed answer by SymPy equivalence; MCQ needs exactly one true choice and no mathematically equal choices; optional seed `ask_keywords`; seeded prompts no longer ask for `sympy_code` (`PROMPT_VERSION` 2026-12-18.1); unseeded slots fall back to a seeded sub-skill; `ALLOW_LLM_CODE=1` (local only, never on Streamlit Cloud) keeps the old path for unseeded slots; counters `seed_first_pass`, `seed_first_reject_<gate>`, `llm_code_exec`; `seed_code_swap` retired |
 | 2026-12-18 | Plan B step 0 (no behaviour change): every LLM call is tagged with its role (generate / audit / repair) and model, the run log gets `llm_calls_by_model`, and `python -m src.pipeline call-report` summarises calls per run, gate failure rates and time per run |
@@ -204,7 +206,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
 | ขนาด | ~16,000 บรรทัด (รวมเทสต์) |
-| เทสต์ | 223 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, การตรวจแบบ seed-first (ข้อที่มี seed ไม่รันโค้ด LLM, เทียบด้วย SymPy equivalence, ตัวเลือกค่าซ้ำ, fallback เมื่อไม่มี seed), audit แบบ batch (15 ข้อต่อ call, แบ่งครึ่งเมื่อ JSON พัง, fail-closed, เทียบคำตอบของ auditor กับ seed), การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ, ความหลากหลายของโจทย์, น้ำหนักตามปีและชนิดแหล่งข้อสอบ, รายงานจำนวนเรียก LLM) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
+| เทสต์ | 236 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, การตรวจแบบ seed-first (ข้อที่มี seed ไม่รันโค้ด LLM, เทียบด้วย SymPy equivalence, ตัวเลือกค่าซ้ำ, fallback เมื่อไม่มี seed), audit แบบ batch (15 ข้อต่อ call, แบ่งครึ่งเมื่อ JSON พัง, fail-closed, เทียบคำตอบของ auditor กับ seed), บันทึกความล้มเหลวแบบมีโครงสร้างและ failure-report, การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ, ความหลากหลายของโจทย์, น้ำหนักตามปีและชนิดแหล่งข้อสอบ, รายงานจำนวนเรียก LLM) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
 | คุณภาพโจทย์ | **ยังไม่เคยวัด** เครื่องมือให้คะแนนพร้อมแล้ว (`eval/RUBRIC.md`) แต่ยังไม่มีคนตรวจ จึงยังไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % |
 | Pilot คุณภาพ | **วางแผนแล้ว ยังไม่ได้ให้คะแนน** ขั้นแรก: โจทย์ AI 20 ข้อ (+ข้อสอบจริง 5 ข้อผสมแบบ blind) ผู้จัดทำตรวจคนเดียว ([ROADMAP.md](ROADMAP.md)) ตัวเลขที่ได้ต้องติดป้าย **"pilot, 1 rater, n=20, 95% CI"** เสมอ เพราะช่วงความเชื่อมั่นกว้างและคนเดียวคำนวณ κ ไม่ได้ เป้าหมายจริงยังเป็นชุด 120 ข้อ ผู้ประเมิน 2–3 คน ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะไม่นับเป็นหลักฐานคุณภาพ |
 | หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และชนะการ "นับความถี่ตรงๆ" แค่นิดเดียว |
@@ -257,7 +259,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 python -m pip install -r requirements.txt
 cp .env.example .env
 python -m src.server        # หรือ run_dashboard.bat
-python -m pytest -q         # 223 tests
+python -m pytest -q         # 236 tests
 python -m src.pipeline diversity-report   # วัดความซ้ำของโจทย์แบบไม่ใช้ API
 ```
 
@@ -281,6 +283,7 @@ python -m src.pipeline diversity-report   # วัดความซ้ำขอ
 | **คุณภาพโจทย์ (คนตรวจ)** | `eval/ratings/*.csv` → `results/quality_report.json` | `python -m src.pipeline eval-sheet --exam <exam.json> --n 30 --n-real 10` → ให้คนตรวจกรอกตาม [`eval/RUBRIC.md`](eval/RUBRIC.md) → `python -m src.pipeline eval-report` |
 | **คำทำนายเทียบข้อสอบจริง** | `results/forecast_2570/` | ล็อกไว้แล้วใน `prediction_frozen.json` (มี SHA-256 และ commit) หลังสอบกรอก `actual.csv` แล้วรัน `python -m src.pipeline score-forecast --target-year 2570` |
 | **จำนวนเรียก LLM ต่อรอบ** | `python -m src.pipeline call-report` | อ่าน `results/runs/*.jsonl` แล้วสรุปจำนวน call ต่อรอบแยกตาม model และหน้าที่ (generate / audit / repair), อัตราตกแต่ละด่านต่อ 100 ข้อที่ผ่าน, `seed_code_swap`, `audit_reject`, เวลาต่อชุด แยกตาม `prompt_version` (`--group-by`) และบันทึกเป็น JSON ได้ด้วย `--json` log ก่อน 2026-12-18 มีแค่ยอดรวม จะแสดงเป็นหน้าที่ `unknown` |
+| **ข้อที่ตก (ทุกครั้ง)** | `results/failures/*.jsonl` | บันทึกเองอัตโนมัติทุกครั้งที่ข้อหนึ่งตก (ด่านโค้ด / audit / JSON / กันลอก) 1 record: `failure_id`, เวลาปัดเป็นชั่วโมง, mode, บท, หัวข้อย่อย, seed archetype, category (ชุดคงที่ `NUMBERS_CHANGED`, `KEY_MISMATCH`, `ASKED_WRONG_QUANTITY`, `DUPLICATE_CHOICES`, `LATEX_BROKEN`, `OFF_SYLLABUS`, `AMBIGUOUS_WORDING`, `COPY_TOO_CLOSE`, `JSON_INVALID`, `OTHER`), เหตุผลสั้นๆ, model, prompt_version, lessons_hash และโจทย์ที่ AI สร้าง 160 ตัวอักษรแรก (ไม่มีข้อมูลผู้ใช้) สรุปด้วย `python -m src.pipeline failure-report` เป็นตาราง category × หัวข้อย่อย × seed archetype × prompt_version, 10 จุดที่ตกบ่อยที่สุด และอัตราตกต่อ 100 ข้อ (แยกตาม prompt_version และ lessons_hash) รายงานโจทย์ผิดจากผู้ใช้นำมา**นับ**ได้เฉพาะ category และหัวข้อ ไม่คัดลอกข้อความ comment ลง failures หรือ lessons (ผู้ใช้ส่วนใหญ่ยังเป็นเด็ก) |
 | **สมุดการทดลอง** | `results/experiments.csv` | ทุกครั้งที่แก้อะไร: `python -m src.pipeline log-experiment --change "..." --metric "..." --before ... --after ... --decision keep` |
 
 - ถ้าเพิ่มตัวนับใหม่ในโค้ดด้วย `run_log.bump("ชื่อ")` หรือเพิ่มคอลัมน์ใหม่ใน `experiments.csv` ตัวเลขนั้นจะขึ้นใน dashboard เองโดยไม่ต้องแก้หน้า dashboard
@@ -303,6 +306,7 @@ python -m src.pipeline diversity-report   # วัดความซ้ำขอ
 
 | วันที่ | เปลี่ยนอะไร |
 | :--- | :--- |
+| 2026-12-18 | แผน B ขั้น 3: บันทึก 1 record ต่อข้อที่ตกใน `results/failures/*.jsonl` (category ชุดคงที่ ไม่มีข้อมูลผู้ใช้ เวลาปัดเป็นชั่วโมง) และคำสั่ง `python -m src.pipeline failure-report` (category × หัวข้อย่อย × seed archetype × prompt_version, 10 อันดับ, อัตราตกต่อ 100 ข้อ, รายงานจากผู้ใช้นับแค่ category/หัวข้อ) |
 | 2026-12-18 | แผน B ขั้น 2: audit ทุกข้อ (เลิกข้ามข้อที่มี seed) แบบ fail-closed, auditor คืน `computed_answer` + `issue` ถ้าไม่ตรงกับคำตอบ seed ถือว่าตก (`audit_mismatch`), `AUDIT_BATCH_SIZE` (ค่าเริ่มต้น 15) รวมข้ามชุดย่อย, JSON พังแบ่งครึ่งได้ 2 ชั้น, Gemini ใช้รุ่น free tier อีกรุ่นเป็นค่าเริ่มต้น (`gemini-3.1-flash-lite`) ถ้าใช้ไม่ได้กลับไปใช้รุ่นที่เจน (`audit_model_unavailable`), โหมดข้อเดียว audit 1 ข้อ, `PROMPT_VERSION` 2026-12-18.2 |
 | 2026-12-18 | แผน B ขั้น 1 seed-first: ข้อที่มี seed ใช้คำตอบจากโค้ด seed เท่านั้นและไม่รันโค้ดของ LLM, เทียบเฉลยกับคำตอบ seed ด้วย SymPy equivalence, ปรนัยต้องมีตัวเลือกที่ถูก 1 ตัวพอดีและไม่มีตัวเลือกที่เท่ากันทางคณิตศาสตร์, `ask_keywords` ของ seed (ไม่บังคับ), prompt ข้อที่มี seed ไม่ขอ `sympy_code` แล้ว (`PROMPT_VERSION` 2026-12-18.1), ข้อที่ไม่มี seed ย้ายไปหัวข้อย่อยที่มี seed, `ALLOW_LLM_CODE=1` เปิดทางเดิมได้เฉพาะเครื่องตัวเอง (บน Streamlit Cloud เปิดไม่ได้), ตัวนับ `seed_first_pass` / `seed_first_reject_<ด่าน>` / `llm_code_exec`, เลิกใช้ `seed_code_swap` |
 | 2026-12-18 | แผน B ขั้น 0 (ไม่เปลี่ยนพฤติกรรมระบบ): ทุก LLM call ถูกติดป้ายหน้าที่ (generate / audit / repair) และ model, run log มี `llm_calls_by_model`, เพิ่มคำสั่ง `python -m src.pipeline call-report` สรุปจำนวน call ต่อรอบ อัตราตกแต่ละด่าน และเวลาต่อชุด |
