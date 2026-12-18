@@ -286,8 +286,33 @@ def load_jsonl_dataset(paths: list[Path]) -> list[ExamQuestion]:
         for line in p.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line:
-                questions.append(ExamQuestion.model_validate_json(line))
+                q = ExamQuestion.model_validate_json(line)
+                fixed = repair_thai_mojibake(q.source_name)
+                questions.append(q if fixed == q.source_name else q.model_copy(update={"source_name": fixed}))
     return questions
+
+
+def repair_thai_mojibake(text: str) -> str:
+    """Undo UTF-8 text that was decoded as cp1252/latin-1 (e.g. "à¸„à¸“..." -> "คณ...").
+
+    Some ingested source names were saved this way, which hides the Thai words that `source_kind_of` looks for.
+    Text that is not mojibake is returned unchanged.
+    """
+    if not text or not any(m in text for m in ("à¸", "à¹")):
+        return text
+    raw = bytearray()
+    for ch in text:
+        try:
+            raw += ch.encode("cp1252")
+        except UnicodeEncodeError:
+            if ord(ch) < 256:
+                raw.append(ord(ch))
+            else:
+                return text
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return text
 
 
 # ---- Metadata-only dataset (committed to the repo so a fresh clone can run the backtest) ----
@@ -322,6 +347,7 @@ def load_metadata_dataset(path: Path) -> list[ExamQuestion]:
         if not line:
             continue
         row = json.loads(line)
+        row["source_name"] = repair_thai_mojibake(row.get("source_name", ""))
         is_mcq = row.get("question_format") == "mcq_5"
         out.append(
             ExamQuestion(
@@ -332,3 +358,50 @@ def load_metadata_dataset(path: Path) -> list[ExamQuestion]:
             )
         )
     return out
+
+
+# ---- Extra labelled items (added by hand from public exams; metadata only, never question text) ----
+EXTRA_METADATA_DIR = Path(__file__).resolve().parent.parent / "data" / "metadata" / "extra"
+
+
+def load_extra_metadata(extra_dir: Path = EXTRA_METADATA_DIR) -> list[ExamQuestion]:
+    """Load every `data/metadata/extra/*.jsonl`. These rows survive `export-metadata`, which only rewrites
+    `exam_metadata.jsonl` from `data/parsed/`."""
+    out: list[ExamQuestion] = []
+    if not extra_dir.is_dir():
+        return out
+    for p in sorted(extra_dir.glob("*.jsonl")):
+        out.extend(load_metadata_dataset(p))
+    return out
+
+
+def merge_unique(*groups: list[ExamQuestion]) -> list[ExamQuestion]:
+    """Concatenate question lists, keeping the first item for each question_id."""
+    seen: set[str] = set()
+    merged: list[ExamQuestion] = []
+    for group in groups:
+        for q in group:
+            if q.question_id in seen:
+                continue
+            seen.add(q.question_id)
+            merged.append(q)
+    return merged
+
+
+DEFAULT_METADATA_PATH = Path(__file__).resolve().parent.parent / "data" / "metadata" / "exam_metadata.jsonl"
+
+
+def load_forecast_questions(
+    parsed_paths: list[Path],
+    metadata_path: Path = DEFAULT_METADATA_PATH,
+    extra_dir: Path = EXTRA_METADATA_DIR,
+) -> tuple[list[ExamQuestion], list[ExamQuestion]]:
+    """Return (questions to count for the forecast, questions that have real text).
+
+    The forecast counts parsed items when they exist, else the committed metadata, plus the hand-labelled extra
+    rows, so the public app (which has no data/parsed/) still forecasts from past papers. The second list only holds
+    parsed items, because metadata rows carry a placeholder instead of question text (used for dedup / trap bank).
+    """
+    parsed = load_jsonl_dataset(parsed_paths) if parsed_paths else []
+    base = parsed or load_metadata_dataset(metadata_path)
+    return merge_unique(base, load_extra_metadata(extra_dir)), parsed

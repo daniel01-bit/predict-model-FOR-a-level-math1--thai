@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from pathlib import Path
 from urllib.parse import urljoin
@@ -21,6 +22,22 @@ SEED_PAGES = [
     "https://www.meddentgat.com/category/math-alevel/",
     "https://www.jacksupermath.in.th/",
 ]
+
+
+SOURCES_PATH = Path(__file__).resolve().parent.parent / "config" / "exam_sources.json"
+
+
+def manifest_seed_pages(path: Path = SOURCES_PATH) -> list[str]:
+    """Extra seed pages listed in config/exam_sources.json (O-NET, Saman, IPST, ...), without duplicates."""
+    if not path.exists():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8"))
+    pages: list[str] = []
+    for src in data.get("sources", []):
+        for url in src.get("pages", []):
+            if url not in pages and url not in SEED_PAGES:
+                pages.append(url)
+    return pages
 
 
 def discover_links(urls: list[str]) -> dict[str, dict]:
@@ -173,7 +190,7 @@ def main() -> int:
             print(f"{idx:02d}. {fid} :: {label}")
         return 0
 
-    targets = args.url or SEED_PAGES
+    targets = args.url or (SEED_PAGES + manifest_seed_pages())
     res = discover_links(targets)
     for url, info in res.items():
         if "error" in info:

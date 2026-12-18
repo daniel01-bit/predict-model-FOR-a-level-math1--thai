@@ -20,7 +20,7 @@
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
 | Size | ~16,000 lines of Python (including tests) |
-| Tests | 188 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-swap audit, sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels), question diversity (seed number ranges, cross-run seed memory, sub-skill sampling); no test measures question quality |
+| Tests | 197 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-swap audit, sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels), question diversity (seed number ranges, cross-run seed memory, sub-skill sampling), year weighting and source kinds; no test measures question quality |
 | Question quality | **Not measured yet.** The rating tools are ready (`eval/RUBRIC.md`, `eval-sheet`, `eval-report`), but no human ratings have been collected, so no figure exists for how many generated questions are correct, clear, or on-level |
 | Quality pilot | **Planned, not rated yet.** First step: 20 generated questions (+5 real past-exam questions mixed in blind) rated by the author alone ([ROADMAP.md](ROADMAP.md), Phase 1 step 0). Any figure from it will be labeled **"pilot, 1 rater, n=20, 95% CI"**: the CI is wide and one rater gives no Cohen's κ. The 120-item, 2–3-rater study remains the goal. Star ratings from the public Streamlit site are not used as quality evidence |
 | Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
@@ -46,6 +46,16 @@ flowchart LR
 ```
 
 - **Frequency forecaster (`src/frequency_forecaster.py`, was `src/model.py`):** weighted sub-skill counts from recent A-Level exams, the curriculum list, and older exams with time decay. No machine-learning training and no LLM.
+- **Year weighting and source kinds (since 2026-12-18):** every past item is counted with one weight from `year_weight()`: newer years count more and older years taper off smoothly. Tier 1 (real A-Level / Saman papers) uses `exp(-0.15 × (age − 1))`; Tier 3 uses `0.25 × kind weight × exp(-0.05 × age)`; Tier 2 (IPST textbook exercises) has no year decay. The kind comes from the source name (`source_kind_of()`): `pat1`, `saman` and topic `compilation`s keep weight 1.0 (so the backtest is unchanged), while `onet` and `other_exam` (e.g. quota exams) start at 0.5 because they are further from A-Level. Target 2570:
+
+  | Exam year | 2569 | 2568 | 2567 | 2566 | 2565 | 2563 | 2560 | 2555 |
+  | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Tier 1 A-Level / Saman | 1.00 | 0.86 | 0.74 | 0.64 | 0.55 | 0.41 | 0.26 | 0.12 |
+  | Tier 3 PAT1 / Saman / compilation | 0.24 | 0.23 | 0.22 | 0.21 | 0.20 | 0.18 | 0.15 | 0.12 |
+  | Tier 3 O-NET / other exam | 0.12 | 0.11 | 0.11 | 0.10 | 0.10 | 0.09 | 0.08 | 0.06 |
+
+  A grid search over the decays (Tier 1 0.10–0.35, Tier 3 0–0.20, Tier 3 base 0.25–0.5) on the current data found no setting clearly better than these (best Brier 0.2036 vs 0.2036 now), so they were kept. New public sources to add are listed in `config/exam_sources.json` (O-NET ม.6 2561–2568, วิชาสามัญ 2556–2564, IPST exercises); `python -m src.fetch_exams --discover` now also visits those pages. Hand-labelled items (metadata only, never question text) go in `data/metadata/extra/*.jsonl`; they are always added to the forecast and are not overwritten by `export-metadata`. Ingested source names that had been saved as garbled Thai (UTF-8 read as cp1252) are repaired on load, so the kind detection works on the existing 892 rows.
+- **Public app uses past papers (fixed 2026-12-18):** the Streamlit app and the FastAPI server used to build the forecast only from `data/parsed/`, which does not exist on Streamlit Cloud, so the public app's mock tests drew sub-skills almost uniformly. They now fall back to the committed metadata plus `data/metadata/extra/` (question text for dedup and the trap bank still comes from `data/parsed/` only).
 - **Verifier (`src/verifier.py`):** runs LLM-written SymPy code in a separate long-lived subprocess with a restricted builtins/module whitelist and timeouts; rejects empty/ambiguous/non-real answers, out-of-range numeric answers, duplicate choices, and common LaTeX corruption.
 - **Generator (`src/generator.py`):** numbers are chosen by SymPy first and the LLM only writes the wording. Since 2026-12-12 seeds are keyed by **sub-skill**: each of the 77 seed archetypes in `src/sympy_seeds.py` declares the sub-skill(s) it fits, a slot only gets a seed for its own sub-skill (never a same-chapter seed for a different sub-skill), and all 51 sub-skills have at least one seed (`python -m src.pipeline seed-coverage` prints the table; the run log records `gate_seed_archetype` per item and `seed_matched` / `seed_none_for_subskill` per run); failed items get one repair attempt, then the slot may fall back to another sub-skill in the same strand. Seeded items that pass SymPy on the first try with the LLM's own code skip the extra LLM logic audit to save quota. If the LLM's own SymPy code disagrees with its key and the seed's code is swapped in, the item is logged (`seed_code_swap`) and must pass the logic audit.
 - **Question diversity (since 2026-12-13, no extra LLM calls):** users reported that questions felt repetitive. Measured cause: the 30-question mock test always used the same 30 sub-skills, 24 of those had only one seed archetype, and 22 archetypes could produce 30 or fewer number sets. Changes: (1) wider number ranges and "ask a different quantity" variants in the seeds (archetypes with ≤ 30 number sets: 22 → 3; median 80 → 335); (2) 18 new archetypes for high-weight sub-skills (59 → 77; every one of the 18 highest-weight sub-skills now has ≥ 2); (3) a cross-run seed memory (`src/seed_memory.py`, file `data/reports/seed_usage.json`) that prefers the archetype used longest ago and a number set not used before (`SEED_MEMORY=0` turns it off); (4) mock tests draw sub-skills inside each strand weighted by predicted probability instead of always the top-ranked ones (`MOCK_SAMPLE_SUBSKILLS=0` restores the fixed set; the backtest and the frozen 2570 forecast still use the fixed ranking); (5) 20 contexts (was 8) and 6 phrasing styles that are not repeated inside one exam, and a seeded slot no longer gets a structure hint that could contradict its seed. `python -m src.pipeline diversity-report` simulates consecutive mock tests offline: the share of questions with the same sub-skill and archetype as the previous exam fell from 89.3% to 23.9% and exact repeated number sets from 4.1% to 0.0% (10 exams, seed 2570). On Streamlit Cloud the memory file lasts only as long as the container. This measures the seeds, not the final Thai wording.
@@ -89,7 +99,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 188 tests
+python -m pytest -q         # 197 tests
 python -m src.pipeline diversity-report   # offline repetition check, no API calls
 ```
 
@@ -156,6 +166,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 
 | Date | Change |
 | :--- | :--- |
+| 2026-12-18 | One `year_weight()` for all tiers (newer years weigh more), Tier 3 source-kind weights (O-NET / other exams 0.5), `config/exam_sources.json` for new public sources, `data/metadata/extra/` for hand-labelled items, garbled Thai source names repaired on load, public app forecast now uses the committed metadata |
 | 2026-12-14 | Streamlit UI polish: no dead end without an API key (start button disabled with a note, a back button after any error), compact top bar and quota box on phones, star rating stays on one row on phones, answer feedback right under the choices, roomy tappable answer rows, level picker as 3 visible buttons, offline API-key format hint (no API call), plainer wording (year 2570 vs subject code 61, no "SymPy-Verified 100%" claim), dashboard empty state. The multilingual greeting stays as the app's signature |
 | 2026-12-13 | Question diversity: wider seed number ranges and question variants, 18 new seed archetypes (59 → 77), cross-run seed memory (`SEED_MEMORY`), weighted sub-skill sampling for mock tests (`MOCK_SAMPLE_SUBSKILLS`), 20 contexts + 6 phrasing styles rotated per exam, no structure hint on seeded slots, `diversity-report` command (same shape as previous exam 89.3% → 23.9%) |
 | 2026-12-12 | SymPy seeds keyed by sub-skill: 59 archetypes (27 new, 32 existing) each declare the sub-skill(s) they fit; slots only get a matching seed (the reported De Moivre slot used to get a conjugate-root seed); all 51 sub-skills covered; `seed-coverage` command, seed-coverage table on the dashboard, `gate_seed_archetype` in run logs; two existing seeds no longer round their stated answer |
@@ -188,7 +199,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
 | ขนาด | ~16,000 บรรทัด (รวมเทสต์) |
-| เทสต์ | 188 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, audit ข้อที่สลับโค้ด seed, การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ, ความหลากหลายของโจทย์) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
+| เทสต์ | 197 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, audit ข้อที่สลับโค้ด seed, การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ, ความหลากหลายของโจทย์, น้ำหนักตามปีและชนิดแหล่งข้อสอบ) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
 | คุณภาพโจทย์ | **ยังไม่เคยวัด** เครื่องมือให้คะแนนพร้อมแล้ว (`eval/RUBRIC.md`) แต่ยังไม่มีคนตรวจ จึงยังไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % |
 | Pilot คุณภาพ | **วางแผนแล้ว ยังไม่ได้ให้คะแนน** ขั้นแรก: โจทย์ AI 20 ข้อ (+ข้อสอบจริง 5 ข้อผสมแบบ blind) ผู้จัดทำตรวจคนเดียว ([ROADMAP.md](ROADMAP.md)) ตัวเลขที่ได้ต้องติดป้าย **"pilot, 1 rater, n=20, 95% CI"** เสมอ เพราะช่วงความเชื่อมั่นกว้างและคนเดียวคำนวณ κ ไม่ได้ เป้าหมายจริงยังเป็นชุด 120 ข้อ ผู้ประเมิน 2–3 คน ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะไม่นับเป็นหลักฐานคุณภาพ |
 | หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และชนะการ "นับความถี่ตรงๆ" แค่นิดเดียว |
@@ -200,6 +211,16 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 
 1. ใช้ LLM แกะ PDF ข้อสอบเก่าเป็น JSON และติดป้าย 51 ทักษะย่อยตามหลักสูตร สสวท. 2560
 2. ถ่วงน้ำหนักความถี่ของทักษะย่อย (ข้อสอบใหม่ให้น้ำหนักมาก ข้อสอบเก่าลดทอนตามเวลา) เพื่อจัดผังข้อสอบ 30 ข้อ (`src/frequency_forecaster.py`)
+   - **น้ำหนักตามปีและชนิดแหล่งข้อสอบ (ตั้งแต่ 2026-12-18):** ทุกข้อนับด้วยน้ำหนักเดียวจาก `year_weight()` ปีใหม่ได้น้ำหนักมาก ปีเก่าลดหลั่นลงไปเรื่อยๆ Tier 1 (A-Level/วิชาสามัญจริง) ใช้ `exp(-0.15 × (อายุ − 1))` Tier 3 ใช้ `0.25 × น้ำหนักชนิดแหล่ง × exp(-0.05 × อายุ)` Tier 2 (แบบฝึกหัดหนังสือ สสวท.) ไม่ลดตามปี ชนิดแหล่งดูจากชื่อไฟล์ (`source_kind_of()`): PAT1, วิชาสามัญ และชุดรวมโจทย์รายบท ได้ 1.0 (ผล backtest เท่าเดิม) ส่วน O-NET และข้อสอบอื่นในหลักสูตร (เช่น โควตา) เริ่มที่ 0.5 เพราะห่างจาก A-Level มากกว่า ตัวอย่างเมื่อทำนายปี 2570:
+
+     | ปีข้อสอบ | 2569 | 2568 | 2567 | 2566 | 2565 | 2563 | 2560 | 2555 |
+     | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+     | Tier 1 A-Level / วิชาสามัญ | 1.00 | 0.86 | 0.74 | 0.64 | 0.55 | 0.41 | 0.26 | 0.12 |
+     | Tier 3 PAT1 / วิชาสามัญ / ชุดรวมโจทย์ | 0.24 | 0.23 | 0.22 | 0.21 | 0.20 | 0.18 | 0.15 | 0.12 |
+     | Tier 3 O-NET / ข้อสอบอื่น | 0.12 | 0.11 | 0.11 | 0.10 | 0.10 | 0.09 | 0.08 | 0.06 |
+
+     ลองค่าลดทอนหลายชุดกับข้อมูลตอนนี้แล้วไม่มีชุดไหนดีกว่าค่าเดิมชัดเจน (Brier ดีสุด 0.2036 เท่าเดิม) จึงคงค่าเดิมไว้ แหล่งข้อสอบจริงที่จะเพิ่มอยู่ใน `config/exam_sources.json` (O-NET ม.6 2561–2568, วิชาสามัญ 2556–2564, แบบฝึกหัด สสวท.) และ `python -m src.fetch_exams --discover` จะเข้าไปหาหน้าเหล่านี้ด้วย ข้อที่ติดป้ายเอง (เก็บแค่ปี/บท/ทักษะ ไม่มีตัวโจทย์) ใส่ใน `data/metadata/extra/*.jsonl` ซึ่งถูกนับในผังบททุกครั้งและ `export-metadata` จะไม่เขียนทับ ชื่อแหล่งข้อสอบที่เคยบันทึกเป็นภาษาไทยเพี้ยน (UTF-8 ถูกอ่านเป็น cp1252) จะถูกแก้ตอนโหลด ทำให้แยกชนิดแหล่งของ 892 ข้อเดิมได้ถูก
+   - **แอปสาธารณะใช้ข้อสอบเก่าแล้ว (แก้ 2026-12-18):** เดิม Streamlit และ FastAPI server สร้างผังบทจาก `data/parsed/` เท่านั้น ซึ่งไม่มีบน Streamlit Cloud ชุดข้อสอบบนแอปสาธารณะจึงสุ่มหัวข้อย่อยแทบเท่ากันหมด ตอนนี้ถ้าไม่มี `data/parsed/` จะใช้ metadata ที่ commit ไว้ + `data/metadata/extra/` แทน (ตัวโจทย์สำหรับกันซ้ำและคลังกับดักยังมาจาก `data/parsed/` เท่านั้น)
 3. ให้ SymPy สุ่มตัวเลขก่อน แล้วให้ LLM เขียนโจทย์ภาษาไทย + โค้ด SymPy ตั้งแต่ 2026-12-12 seed ผูกกับ**หัวข้อย่อย** ไม่ใช่แค่บท: seed 77 แบบใน `src/sympy_seeds.py` แต่ละแบบระบุว่าใช้กับหัวข้อย่อยไหน ข้อสอบแต่ละข้อจะได้ seed ที่ตรงหัวข้อย่อยของตัวเองเท่านั้น และหัวข้อย่อยครบทั้ง 51 หัวข้อมี seed อย่างน้อย 1 แบบ ดูตารางได้ด้วย `python -m src.pipeline seed-coverage` หรือใน DASHBOARD → การสร้างโจทย์ ส่วน run log บันทึก `gate_seed_archetype` รายข้อ และ `seed_matched` / `seed_none_for_subskill` รายรอบ
    - **ลดโจทย์ซ้ำ (ตั้งแต่ 2026-12-13 ไม่เพิ่มการเรียก LLM):** มีคนบอกว่าโจทย์ออกแนวซ้ำ สาเหตุที่วัดได้คือชุด 30 ข้อใช้ 30 หัวข้อย่อยเดิมทุกรอบ 24 หัวข้อในนั้นมี seed แค่แบบเดียว และ seed 22 แบบสุ่มตัวเลขได้ไม่เกิน 30 ชุด สิ่งที่แก้: (1) ขยายช่วงตัวเลขและเพิ่ม "ถามคนละอย่าง" ใน seed (แบบที่สุ่มได้ ≤ 30 ชุดเหลือ 3 จาก 22 ค่ากลางจาก 80 เป็น 335 ชุด) (2) เพิ่ม seed ใหม่ 18 แบบให้หัวข้อย่อยที่ออกบ่อย (59 → 77 แบบ หัวข้อย่อย 18 อันดับแรกมีอย่างน้อย 2 แบบทุกหัวข้อ) (3) จำข้ามรอบว่าใช้ seed แบบไหนและตัวเลขชุดไหนไปแล้ว (`src/seed_memory.py` ไฟล์ `data/reports/seed_usage.json`) แล้วเลือกแบบที่ไม่ได้ใช้นานสุดและตัวเลขที่ยังไม่เคยใช้ (ปิดได้ด้วย `SEED_MEMORY=0`) (4) ชุด 30 ข้อสุ่มหัวข้อย่อยในแต่ละ strand ตามน้ำหนักความน่าจะออก แทนการเลือกอันดับต้นตายตัว (`MOCK_SAMPLE_SUBSKILLS=0` กลับไปใช้ชุดตายตัว ส่วน backtest และผลทำนาย 2570 ที่ freeze ไว้ยังใช้อันดับตายตัวเหมือนเดิม) (5) บริบท 20 แบบ (เดิม 8) และสำนวน 6 แบบ ไม่ซ้ำกันในชุดเดียว และข้อที่มี seed จะไม่ได้คำใบ้โครงโจทย์ที่อาจขัดกับ seed อีก วัดได้ด้วย `python -m src.pipeline diversity-report` (จำลองชุดข้อสอบต่อกันโดยไม่เรียก LLM): ข้อที่หัวข้อย่อยและแบบ seed ซ้ำกับชุดก่อนหน้าลดจาก 89.3% เหลือ 23.9% และตัวเลขซ้ำเป๊ะลดจาก 4.1% เหลือ 0.0% (10 ชุด seed 2570) บน Streamlit Cloud ไฟล์ความจำอยู่ได้เท่าอายุ container ตัวเลขนี้วัดที่ seed ไม่ได้วัดสำนวนภาษาไทยสุดท้าย
 4. รันโค้ด SymPy ในโปรเซสแยกเพื่อตรวจว่าเฉลยถูก + ตรวจกฎ (คำตอบว่าง/หลายค่า/จำนวนจินตภาพ/ตัวเลือกซ้ำ/LaTeX พัง) ถ้าไม่ผ่านให้ LLM แก้
@@ -230,7 +251,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 python -m pip install -r requirements.txt
 cp .env.example .env
 python -m src.server        # หรือ run_dashboard.bat
-python -m pytest -q         # 188 tests
+python -m pytest -q         # 197 tests
 python -m src.pipeline diversity-report   # วัดความซ้ำของโจทย์แบบไม่ใช้ API
 ```
 
@@ -275,6 +296,7 @@ python -m src.pipeline diversity-report   # วัดความซ้ำขอ
 
 | วันที่ | เปลี่ยนอะไร |
 | :--- | :--- |
+| 2026-12-18 | รวมน้ำหนักตามปีเป็น `year_weight()` เดียวทุก tier (ปีใหม่น้ำหนักมาก), น้ำหนักตามชนิดแหล่งใน Tier 3 (O-NET/ข้อสอบอื่น 0.5), `config/exam_sources.json` รายการแหล่งข้อสอบจริงที่จะเพิ่ม, `data/metadata/extra/` สำหรับข้อที่ติดป้ายเอง, แก้ชื่อแหล่งภาษาไทยเพี้ยนตอนโหลด, แอปสาธารณะใช้ metadata ข้อสอบเก่าในการจัดผังบทแล้ว |
 | 2026-12-14 | ปรับ UI บน Streamlit: ไม่มีทางตันตอนยังไม่ใส่ API Key (ปุ่มเริ่มกดไม่ได้พร้อมคำอธิบาย และมีปุ่มย้อนกลับหลัง error), แถบบนและกล่องโควตากระชับบนมือถือ, ดาวให้คะแนนอยู่แถวเดียวบนมือถือ, ผลตรวจคำตอบขึ้นใต้ตัวเลือกทันที, ตัวเลือกคำตอบเป็นแถวใหญ่กดง่าย, เลือกระดับเป็นปุ่ม 3 ปุ่มเห็นครบ, เตือนรูปแบบ API Key ผิดโดยไม่เรียก API, ข้อความชัดขึ้น (ปี 2570 กับรหัสวิชา 61, เลิกเขียน "SymPy-Verified 100%"), Dashboard มีหน้าว่างพร้อมปุ่มไปสร้างข้อสอบ ส่วนคำทักทายหลายภาษายังคงไว้เป็นซิกเนเจอร์ |
 | 2026-12-13 | ลดโจทย์ซ้ำ: ขยายช่วงตัวเลขและคำถามแบบอื่นใน seed, seed ใหม่ 18 แบบ (59 → 77), จำ seed ข้ามรอบ (`SEED_MEMORY`), สุ่มหัวข้อย่อยตามน้ำหนักในชุด 30 ข้อ (`MOCK_SAMPLE_SUBSKILLS`), บริบท 20 แบบ + สำนวน 6 แบบหมุนในชุด, ไม่ใส่คำใบ้โครงโจทย์ในข้อที่มี seed, คำสั่ง `diversity-report` (ซ้ำกับชุดก่อนหน้า 89.3% → 23.9%) |
 | 2026-12-12 | ผูก seed กับหัวข้อย่อย: seed 59 แบบ (ใหม่ 27 แบบ เดิม 32 แบบ) ระบุหัวข้อย่อยที่ใช้ได้ ข้อสอบได้เฉพาะ seed ที่ตรงหัวข้อย่อย (ข้อเดอมัวร์ที่ถูกรายงานเคยได้ seed รากสังยุค) ครบทั้ง 51 หัวข้อย่อย มีคำสั่ง `seed-coverage` ตารางความครอบคลุมใน dashboard และ `gate_seed_archetype` ใน run log, seed เดิม 2 แบบเลิกปัดเศษคำตอบ |

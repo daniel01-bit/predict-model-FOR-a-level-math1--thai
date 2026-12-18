@@ -1,0 +1,41 @@
+{
+  "_comment": "Public pages with real past exams that fit the IPST 2560 curriculum for A-Level Math 1. `kind` must match src/frequency_forecaster.py source_kind_of (alevel, pat1, saman, onet, ipst, other_exam). Name downloaded PDFs so the kind word and a single BE year are in the file name, e.g. 'O-NET คณิตศาสตร์ ม.6 2566.pdf'. Only metadata (topic, sub-skill, year) is committed, never question text. Check each site's terms before downloading.",
+  "sources": [
+    {
+      "kind": "onet",
+      "tier": "tier_3_legacy",
+      "years_be": [2561, 2562, 2563, 2564, 2565, 2566, 2567, 2568],
+      "why": "Real national exam (สทศ.) on the same 2560 curriculum, easier than A-Level, so its kind weight starts at 0.5.",
+      "pages": [
+        "https://www.niets.or.th/",
+        "https://www.trueplookpanya.com/examination/all/2000/43"
+      ]
+    },
+    {
+      "kind": "saman",
+      "tier": "tier_3_legacy",
+      "years_be": [2556, 2557, 2558, 2559, 2560, 2561, 2562, 2563, 2564],
+      "why": "วิชาสามัญ คณิตศาสตร์ 1, the direct predecessor of A-Level Math 1 (2565 is already Tier 1).",
+      "pages": [
+        "https://www.rathcenter.com/oldweb/Exam/Saman.html",
+        "https://www.trueplookpanya.com/examination/all/2000/43"
+      ]
+    },
+    {
+      "kind": "ipst",
+      "tier": "tier_2_ipst",
+      "years_be": [],
+      "why": "IPST (สสวท.) 2560 textbook exercises: shows which sub-skills the curriculum stresses. No year decay (tier2_time_decay = 0).",
+      "pages": [
+        "https://www.ipst.ac.th/"
+      ]
+    },
+    {
+      "kind": "other_exam",
+      "tier": "tier_3_legacy",
+      "years_be": [],
+      "why": "Other real in-curriculum exams (e.g. university quota exams). Kind weight 0.5.",
+      "pages": []
+    }
+  ]
+}

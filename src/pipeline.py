@@ -8,8 +8,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 from src.backtest import (
+    load_extra_metadata,
     load_jsonl_dataset,
     load_metadata_dataset,
+    merge_unique,
     question_to_metadata,
     run_walk_forward_ablation,
 )
@@ -35,12 +37,19 @@ def _default_dataset_paths() -> list[Path]:
 
 
 def _load_questions_for_stats():
-    """Full parsed data when available, otherwise the committed metadata (enough for backtest/forecast)."""
+    """Full parsed data when available, otherwise the committed metadata (enough for backtest/forecast).
+
+    Hand-labelled rows in data/metadata/extra/*.jsonl are always added on top.
+    """
+    extra = load_extra_metadata()
     questions = load_jsonl_dataset(_default_dataset_paths())
     if questions:
-        return questions, "data/parsed"
+        return merge_unique(questions, extra), ("data/parsed+extra" if extra else "data/parsed")
     meta = load_metadata_dataset(METADATA_PATH)
-    return meta, ("data/metadata" if meta else "none")
+    merged = merge_unique(meta, extra)
+    if not merged:
+        return merged, "none"
+    return merged, ("data/metadata+extra" if extra else "data/metadata")
 
 
 def render_forecast_markdown(

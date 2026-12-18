@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
-from src.backtest import load_jsonl_dataset
+from src.backtest import load_forecast_questions
 from src.generator import (
     DifficultyLevelTier,
     GenerationMode,
@@ -89,13 +89,13 @@ def _get_forecast_context(target_year_be: int) -> tuple[dict[str, float], dict, 
         cached = _FORECAST_CACHE.get(key)
         if cached is not None:
             return cached
-        questions = load_jsonl_dataset(parsed_paths)
+        questions, with_text = load_forecast_questions(parsed_paths)
         probs = predict_subskill_distribution(
             questions, target_year_be=target_year_be, mode="model_c_full_3tier"
         )
         cross_pairs = compute_cross_topic_pairs(questions, target_year_be=target_year_be)
-        traps = build_trap_bank(questions, target_year_be=target_year_be)
-        historical_stems = [q.stem_latex for q in questions]
+        traps = build_trap_bank(with_text, target_year_be=target_year_be)
+        historical_stems = [q.stem_latex for q in with_text]
         ctx = (probs, cross_pairs, traps, historical_stems)
         _FORECAST_CACHE.clear()
         _FORECAST_CACHE[key] = ctx
