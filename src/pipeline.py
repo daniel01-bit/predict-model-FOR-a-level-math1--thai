@@ -209,6 +209,27 @@ def cmd_call_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_failure_report(args: argparse.Namespace) -> int:
+    from src.failure_log import failure_report, render_markdown
+    from src.problem_reports import DEFAULT_REPORTS_PATH, load_reports
+
+    reports_path = Path(args.reports) if args.reports else DEFAULT_REPORTS_PATH
+    reports = load_reports(reports_path) if reports_path.exists() else []
+    rep = failure_report(
+        directory=Path(args.dir) if args.dir else None,
+        runs_directory=Path(args.runs_dir) if args.runs_dir else None,
+        reports=reports,
+        top=args.top,
+    )
+    print(render_markdown(rep))
+    if args.json:
+        out = Path(args.json)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"Saved {out}")
+    return 0
+
+
 def cmd_diversity_report(args: argparse.Namespace) -> int:
     from src.diversity_report import diversity_report
 
@@ -372,6 +393,14 @@ def main(argv: list[str] | None = None) -> int:
     p_cr.add_argument("--group-by", default="prompt_version", help="Run field to split by ('' for none)")
     p_cr.add_argument("--json", default="", help="Also write the numbers to this JSON file")
     p_cr.set_defaults(func=cmd_call_report)
+
+    p_fr = sub.add_parser("failure-report", help="Rejected drafts by category x sub-skill x seed archetype x prompt version")
+    p_fr.add_argument("--dir", default="", help="Folder of failure records (default: results/failures)")
+    p_fr.add_argument("--runs-dir", default="", help="Run logs for the per-100-items rate (default: results/runs)")
+    p_fr.add_argument("--reports", default="", help="User problem reports JSONL (counted by category/topic only)")
+    p_fr.add_argument("--top", type=int, default=10)
+    p_fr.add_argument("--json", default="", help="Also write the numbers to this JSON file")
+    p_fr.set_defaults(func=cmd_failure_report)
 
     p_ex = sub.add_parser("log-experiment", help="Append one row to results/experiments.csv")
     p_ex.add_argument("--change", required=True)

@@ -14,7 +14,7 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from src import run_log
+from src import failure_log, run_log
 from src.dedup import GLOBAL_STEM_REGISTRY
 from src.diversity import format_few_shot_block, sample_diversity_directive
 from src.past_exam_lookup import get_past_exam_bank, is_too_similar_to_reference
@@ -297,13 +297,39 @@ def _seed_check_to_result(chk, draft: "GeneratedQuestionDraft") -> VerificationR
     )
 
 
-def _bump_seed_check(chk) -> None:
+def _bump_seed_check(chk, slot: ExamSlot | None = None, draft=None, seed=None) -> None:
     if chk.passed:
         run_log.bump("seed_first_pass")
     else:
         run_log.bump(f"seed_first_reject_{chk.gate}")
         if chk.gate == "anti_copy":
             run_log.bump("anti_copy_reject")
+        if slot is not None:
+            _record_failure(slot, failure_log.GATE_CATEGORY.get(chk.gate or "", "OTHER"), chk.error or "", draft, seed,
+                            stage=f"code:{chk.gate}")
+
+
+def _record_failure(slot: ExamSlot, category: str, reason: str, draft=None, seed=None, stage: str = "") -> None:
+    failure_log.record_failure(
+        category=category,
+        reason=reason,
+        chapter=slot.chapter_id,
+        sub_skill=slot.sub_skill_id,
+        seed_archetype=getattr(seed, "archetype_id", "") or "",
+        stem=getattr(draft, "stem_latex", "") or "",
+        stage=stage,
+    )
+
+
+def _legacy_failure_category(error: str) -> str:
+    e = error or ""
+    if "Mismatch" in e or "does not match" in e:
+        return "KEY_MISMATCH"
+    if "Quality gate" in e:
+        return "LATEX_BROKEN"
+    if "mathematically equal" in e or "distinct choices" in e:
+        return "DUPLICATE_CHOICES"
+    return "OTHER"
 
 
 class LogicAuditItem(BaseModel):
@@ -813,6 +839,7 @@ def generate_verified_slot(
             check_cancelled(cancel_event)
             last_error = f"Invalid/truncated JSON output: {str(val_exc)[:180]}"
             run_log.bump("json_invalid")
+            _record_failure(slot, "JSON_INVALID", last_error, None, seed_obj, stage="generate")
             set_ai_activity(
                 "working",
                 f"ข้อ {slot.slot_number} JSON ไม่ครบ • กำลังให้แก้ใหม่",
@@ -844,7 +871,7 @@ def generate_verified_slot(
                 session_stems=session_stems,
                 reference_stems=rag_stems,
             )
-            _bump_seed_check(chk)
+            _bump_seed_check(chk, slot, draft, seed_obj)
             if not chk.passed:
                 last_error = chk.error or "seed-first check failed"
                 print(f"[gen] slot={slot.slot_number} RETRY (seed-first {chk.gate}): {last_error}", flush=True)
@@ -857,6 +884,7 @@ def generate_verified_slot(
             if rag_stems and is_too_similar_to_reference(draft.stem_latex, rag_stems, threshold=0.60):
                 last_error = "โจทย์คล้ายกับตัวอย่างอ้างอิงในคลังข้อสอบเก่ามากเกินไป กรุณาเปลี่ยนสถานการณ์และโครงสร้างสมการใหม่ทั้งหมด"
                 run_log.bump("anti_copy_reject")
+                _record_failure(slot, "COPY_TOO_CLOSE", "stem too close to past-exam reference", draft, None, stage="code:anti_copy")
                 print(f"[gen] slot={slot.slot_number} RETRY (Past-Exam Anti-Copy Guard)", flush=True)
                 time.sleep(0.1)
                 continue
@@ -886,6 +914,9 @@ def generate_verified_slot(
                 )
                 v = verdicts.get(slot.slot_number) or AuditVerdict(audit_fail_open(), "auditor returned no verdict", "no_verdict")
                 is_logical, logic_issue = v.ok, v.issue
+                if not v.ok:
+                    _record_failure(slot, failure_log.category_from_audit(v.kind, v.issue), v.issue, draft, seed_obj,
+                                    stage=f"audit:{v.kind}")
             else:
                 is_logical, logic_issue = True, ""
             if is_logical:
@@ -916,6 +947,7 @@ def generate_verified_slot(
             continue
         last_error = ver.error or "Unknown verification failure"
         run_log.bump("sympy_fail")
+        _record_failure(slot, _legacy_failure_category(last_error), last_error, draft, seed_obj, stage="code:llm_sympy")
         set_ai_activity(
             "working",
             f"ข้อ {slot.slot_number} ไม่ผ่าน SymPy • ส่งแก้ใหม่",
@@ -1179,13 +1211,14 @@ def _draft_batch(
                     session_stems=list(batch_seen_stems),
                     reference_stems=slot_rag_stems,
                 )
-                _bump_seed_check(chk)
+                _bump_seed_check(chk, slot, draft, seed_ref)
                 if chk.passed:
                     draft = draft.model_copy(update={"sympy_code": seed_ref.sympy_code})
                 ver = _seed_check_to_result(chk, draft)
             else:
                 if slot_rag_stems and is_too_similar_to_reference(draft.stem_latex, slot_rag_stems, threshold=0.60):
                     run_log.bump("anti_copy_reject")
+                    _record_failure(slot, "COPY_TOO_CLOSE", "stem too close to past-exam reference", draft, None, stage="code:anti_copy")
                     print(f"[gen-batch] slot={slot.slot_number} SKIP (Past-Exam Anti-Copy Guard) -> will repair", flush=True)
                     continue
                 run_log.bump("llm_code_exec")
@@ -1203,6 +1236,7 @@ def _draft_batch(
                 )
                 if not ver.passed:
                     run_log.bump("sympy_fail")
+                    _record_failure(slot, _legacy_failure_category(ver.error or ""), ver.error or "", draft, None, stage="code:llm_sympy")
             if ver.passed:
                 batch_seen_stems.append(draft.stem_latex)
                 sympy_passed.append((slot, draft, ver))
@@ -1211,6 +1245,10 @@ def _draft_batch(
                     f"[gen-batch] slot={slot.slot_number} failed checks ({ver.error}) -> repairing solo",
                     flush=True,
                 )
+        for sl in batch_slots[len(batch_draft.items):]:
+            run_log.bump("batch_items_missing")
+            _record_failure(sl, "JSON_INVALID", f"batch returned {len(batch_draft.items)} of {len(batch_slots)} items",
+                            None, seed_by_slot.get(sl.slot_number), stage="generate")
 
     except JobCancelledError:
         raise
@@ -1219,6 +1257,10 @@ def _draft_batch(
         if any(tok in err_str for tok in ("429", "RESOURCE_EXHAUSTED", "โควตารายวัน", "unavailable")):
             raise
         run_log.bump("batch_call_failed")
+        cat = "JSON_INVALID" if isinstance(exc, (ValidationError, json.JSONDecodeError)) else "OTHER"
+        for sl in batch_slots:
+            _record_failure(sl, cat, f"batch call failed: {type(exc).__name__}", None, seed_by_slot.get(sl.slot_number),
+                            stage="generate")
         print(f"[gen-batch] batch call failed ({exc}) -> falling back to solo slots", flush=True)
 
 
@@ -1286,6 +1328,14 @@ def _accept_audited(
         else:
             run_log.bump("audit_reject")
             issue = v.issue if v is not None else "no verdict"
+            _record_failure(
+                slot,
+                failure_log.category_from_audit(v.kind if v is not None else "no_verdict", issue),
+                issue,
+                draft,
+                bd.seed_by_slot.get(slot.slot_number),
+                stage=f"audit:{v.kind if v is not None else 'no_verdict'}",
+            )
             print(f"[gen-batch] slot={slot.slot_number} rejected by logic audit ({issue}) -> repairing solo", flush=True)
     return accepted
 
@@ -1410,7 +1460,10 @@ def generate_mock_exam(
         "use_pool": use_pool,
         **(run_meta or {}),
     }
-    with run_log.track_run() as stats:
+    with run_log.track_run() as stats, failure_log.failure_context(
+        mode=meta.get("mode", ""), model=f"{provider}:{model_name}", prompt_version=PROMPT_VERSION,
+        lessons_hash=meta.get("lessons_hash", ""),
+    ):
         try:
             results = _generate_mock_exam_impl(
                 slots, trap_bank, historical_stems, output_json, output_md, limit, provider,
