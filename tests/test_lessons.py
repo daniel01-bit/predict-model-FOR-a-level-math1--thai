@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import json
-import time
 
-import pytest
 
-from src import failure_log, generator, lessons, run_log
+from src import failure_log, generator, lessons
 from src.frequency_forecaster import ExamSlot
 from src.lessons import Lesson
 from src.pipeline import main as pipeline_main

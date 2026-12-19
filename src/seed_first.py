@@ -20,7 +20,6 @@ when ``ALLOW_LLM_CODE=1`` on a local machine; it can never be switched on on Str
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass
 from pathlib import Path
 

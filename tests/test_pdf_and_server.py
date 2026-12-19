@@ -136,7 +136,6 @@ def test_verified_question_pool_non_repeating_checkout(tmp_path: Path):
 
 
 def test_job_cancellation_immediate_signal():
-    import threading
     import pytest
     from src.llm_router import JobCancelledError, check_cancelled
     from src.server import JOBS, JobState, api_cancel_job, serve_index
