@@ -126,6 +126,19 @@ def audit_batch_size() -> int:
 AUDIT_SPLIT_DEPTH = 2  # 15 -> 8 -> 4 items per call before a broken-JSON chunk fails closed
 
 
+def audit_thinking_budget() -> int:
+    """Thinking tokens for the auditor (AUDIT_THINKING_BUDGET, default 512). Tokens, not requests: no RPM cost."""
+    try:
+        return max(0, min(4096, int(os.environ.get("AUDIT_THINKING_BUDGET", "512"))))
+    except ValueError:
+        return 512
+
+
+def audit_dispute_enabled() -> bool:
+    """Second look when the blind audit disagrees with the seed's exact answer (AUDIT_DISPUTE=0 = off)."""
+    return os.environ.get("AUDIT_DISPUTE", "1").strip() not in ("0", "false", "no")
+
+
 def batch_repair_enabled() -> bool:
     """Repair the failed items of a chunk in ONE generation call first (BATCH_REPAIR=0 = solo only)."""
     return os.environ.get("BATCH_REPAIR", "1").strip() not in ("0", "false", "no")
@@ -445,6 +458,54 @@ def _audit_prompt(candidates: list[tuple[ExamSlot, "GeneratedQuestionDraft"]]) -
     )
 
 
+def _dispute_prompt(items: list[tuple[ExamSlot, "GeneratedQuestionDraft", str, str]]) -> str:
+    blocks = []
+    for slot, d, ref, first in items:
+        blocks.append(
+            f"[ข้อที่ {slot.slot_number}] รูปแบบ={slot.question_format.value}\n"
+            f"โจทย์: {d.stem_latex}\n"
+            f"ตัวเลือก: {d.choices_latex}\n"
+            f"คำตอบอ้างอิง (คำนวณด้วย SymPy จากตัวเลขในโจทย์): {ref}\n"
+            f"ผลตรวจรอบแรก: {first}"
+        )
+    return (
+        "คุณคือกรรมการตรวจทานรอบสอง ผู้ตรวจรอบแรกได้คำตอบไม่ตรงกับคำตอบอ้างอิงที่คำนวณด้วย SymPy\n"
+        "ผู้ตรวจรอบแรกอาจคำนวณผิดเอง (เช่น นับจำนวนเต็มในช่วงขาดตัวปลาย ลืมเครื่องหมาย หรือทอนเศษส่วนผิด)\n"
+        "ให้แก้โจทย์ใหม่ทีละขั้นอย่างระมัดระวัง ตรวจขอบเขตของช่วงและกรณีปลายให้ครบ แล้วใส่คำตอบสุดท้ายใน `computed_answer`\n"
+        "ตั้ง `logically_valid=true` เมื่อ (1) คำตอบที่คุณคำนวณได้เท่ากับคำตอบอ้างอิง และ (2) โจทย์ถามปริมาณนั้นจริง "
+        "ไม่กำกวม และมีตัวเลือกที่ถูกเพียงข้อเดียว; ถ้าโจทย์ถามคนละปริมาณกับคำตอบอ้างอิงหรือกำกวม ให้ตั้ง false และบอกใน `issue`\n\n"
+        + "\n---\n".join(blocks)
+    )
+
+
+def _dispute_items(
+    items: list[tuple[ExamSlot, "GeneratedQuestionDraft", str, str]],
+    provider: str,
+    model_name: str,
+    cancel_event: threading.Event | None,
+) -> dict[int, LogicAuditItem]:
+    """One extra call, only for items whose blind audit disagreed with the seed answer. Errors -> {} (stay rejected)."""
+    try:
+        with run_log.llm_role("audit"):
+            res = generate_structured_json(
+                provider=provider,
+                model=model_name,
+                prompt=_dispute_prompt(items),
+                schema_cls=LogicAuditBatch,
+                temperature=0.0,
+                timeout_seconds=40.0 + 8.0 * len(items),
+                thinking_budget=max(1024, audit_thinking_budget()),
+                cancel_event=cancel_event,
+            )
+        return {a.slot_number: a for a in res.audits}
+    except JobCancelledError:
+        raise
+    except Exception as exc:
+        run_log.bump("audit_dispute_error")
+        print(f"[audit] dispute call failed ({exc}) -> items stay rejected", flush=True)
+        return {}
+
+
 def _audit_fail_all(candidates, kind: str, issue: str) -> dict[int, AuditVerdict]:
     if audit_fail_open():
         print(f"[audit] warning: {issue}; AUDIT_FAIL_OPEN=1 so items pass", flush=True)
@@ -476,7 +537,7 @@ def _audit_chunk(
                 schema_cls=LogicAuditBatch,
                 temperature=0.0,
                 timeout_seconds=25.0 + 5.0 * len(candidates),
-                thinking_budget=64 if len(candidates) <= 5 else 128,
+                thinking_budget=audit_thinking_budget(),
                 cancel_event=cancel_event,
             )
         return {a.slot_number: a for a in res.audits}
@@ -552,6 +613,37 @@ def audit_items(
                 )
                 continue
         out[n] = AuditVerdict(True, got.issue or "", "ok", got.computed_answer)
+
+    # Second look: the seed answer is exact (computed by our code), the blind auditor is a small model that can
+    # slip on arithmetic (e.g. drop an end point of an interval). When its own answer disagrees with the seed's,
+    # ask once more with the reference answer shown; accept only if that check reproduces the seed answer and
+    # confirms the wording asks for it. Wording-only rejections (auditor's answer equals the seed) stay rejected.
+    if audit_dispute_enabled():
+        drafts = {slot.slot_number: d for slot, d in pairs}
+        slots = {slot.slot_number: slot for slot, _ in pairs}
+        disputed = []
+        for n, v in out.items():
+            exp = expected.get(n)
+            if v.ok or not exp or v.kind not in ("mismatch", "invalid"):
+                continue
+            if v.kind == "invalid":
+                ca = parse_exact(v.computed_answer or "")
+                if ca is None or exact_equal(ca, parse_exact(exp)):
+                    continue  # no answer given, or same answer: the objection is about wording -> keep the rejection
+            disputed.append((slots[n], drafts[n], exp, v.issue[:200]))
+        if disputed:
+            run_log.bump("audit_dispute", len(disputed))
+            second = _dispute_items(disputed, a_provider, a_model, cancel_event)
+            for slot, _, exp, _ in disputed:
+                got = second.get(slot.slot_number)
+                if got is not None and got.logically_valid and exact_equal(parse_exact(got.computed_answer), parse_exact(exp)):
+                    run_log.bump("audit_dispute_overruled")
+                    out[slot.slot_number] = AuditVerdict(True, "", "ok", got.computed_answer)
+                elif got is not None:
+                    out[slot.slot_number] = AuditVerdict(
+                        False, f"{out[slot.slot_number].issue} | second check: {got.issue or got.computed_answer}"[:300],
+                        out[slot.slot_number].kind, out[slot.slot_number].computed_answer,
+                    )
     return out
 
 
@@ -1413,6 +1505,35 @@ def _accept_audited(
     return accepted
 
 
+_FATAL_TOKENS = ("429", "RESOURCE_EXHAUSTED", "โควตารายวัน", "is not configured", "disabled on this deployment")
+
+
+def _solo_or_drop(slot: ExamSlot, *args, **kwargs) -> dict | None:
+    """Solo repair; if the slot still fails every retry and fallback, take a verified pool item or drop the slot.
+
+    One stubborn slot must not throw away the other 29 questions (and the quota already spent on them).
+    Quota, missing-key and cancel errors still stop the run.
+    """
+    try:
+        return generate_verified_slot(slot, *args, **kwargs)
+    except JobCancelledError:
+        raise
+    except RuntimeError as exc:
+        if any(t in str(exc) for t in _FATAL_TOKENS):
+            raise
+        cached = GLOBAL_POOL.checkout(
+            sub_skill_id=slot.sub_skill_id,
+            question_format=slot.question_format.value,
+            slot_number=slot.slot_number,
+        )
+        if cached is not None:
+            run_log.bump("slot_from_pool_after_fail")
+            return cached
+        run_log.bump("slot_dropped")
+        print(f"[gen] slot={slot.slot_number} dropped after all retries: {exc}", flush=True)
+        return None
+
+
 def _repair_missing(
     missing_slots: list[ExamSlot],
     trap_bank: dict[str, list[str]],
@@ -1446,8 +1567,8 @@ def _repair_missing(
     if len(missing_slots) == 1 or provider in ("ollama", "gemini"):
         for slot in missing_slots:
             check_cancelled(cancel_event)
-            rep_item = generate_verified_slot(
-                slot=slot,
+            rep_item = _solo_or_drop(
+                slot,
                 traps=trap_bank.get(slot.sub_skill_id, []),
                 historical_stems=historical_stems,
                 provider=provider,
@@ -1458,6 +1579,8 @@ def _repair_missing(
                 session_stems=batch_seen_stems,
                 call_role="repair",
             )
+            if rep_item is None:
+                continue
             verified_by_slot[slot.slot_number] = rep_item
             batch_seen_stems.append(rep_item.get("stem_latex", ""))
     elif missing_slots:
@@ -1465,7 +1588,7 @@ def _repair_missing(
             repair_futs = {
                 submit_in_context(
                     repair_pool,
-                    generate_verified_slot,
+                    _solo_or_drop,
                     slot,
                     trap_bank.get(slot.sub_skill_id, []),
                     historical_stems,
@@ -1485,6 +1608,8 @@ def _repair_missing(
                 check_cancelled(cancel_event)
                 slot = repair_futs[fut]
                 rep_item = fut.result()
+                if rep_item is None:
+                    continue
                 verified_by_slot[slot.slot_number] = rep_item
                 batch_seen_stems.append(rep_item.get("stem_latex", ""))
 
@@ -1515,7 +1640,7 @@ def generate_verified_batch(
             bd.used_archetypes, difficulty_level, bd.seen_stems, notes=bd.failures,
         )
     )
-    return [accepted[s.slot_number] for s in bd.slots]
+    return [accepted[s.slot_number] for s in bd.slots if s.slot_number in accepted]
 
 
 def generate_mock_exam(
@@ -1658,7 +1783,9 @@ def _generate_mock_exam_impl(
             check_cancelled(cancel_event)
             if on_progress:
                 on_progress(completed, total, slot)
-            item = generate_verified_slot(
+            # One question asked for: show its real error. Several: a stubborn slot must not sink the rest.
+            solo_fn = generate_verified_slot if total == 1 else _solo_or_drop
+            item = solo_fn(
                 slot=slot,
                 traps=trap_bank.get(slot.sub_skill_id, []),
                 historical_stems=historical_stems,
@@ -1670,6 +1797,8 @@ def _generate_mock_exam_impl(
                 session_stems=shared_exam_stems,
             )
             check_cancelled(cancel_event)
+            if item is None:
+                continue
             if item.get("stem_latex"):
                 shared_exam_stems.append(str(item["stem_latex"]))
             if use_pool:
@@ -1756,7 +1885,7 @@ def _generate_mock_exam_impl(
                 missing, trap_bank, historical_stems, provider, model_name, cancel_event,
                 shared_used_archetypes, difficulty_level, shared_exam_stems, notes=bd.failures,
             )
-            items = [repaired[sl.slot_number] for sl in missing]
+            items = [repaired[sl.slot_number] for sl in missing if sl.slot_number in repaired]
             if use_pool:
                 active_pool.add_many(items)
             results.extend(items)
@@ -1767,6 +1896,12 @@ def _generate_mock_exam_impl(
 
     check_cancelled(cancel_event)
     results.sort(key=lambda x: x["slot_number"])
+    if 0 < len(results) < total:
+        # A slot was dropped after every retry: number the remaining questions 1..n so the exam has no gap.
+        for i, it in enumerate(results, start=1):
+            it["slot_number"] = i
+    elif not results and total:
+        raise RuntimeError("No question passed the checks; please try again")
 
     output_json.parent.mkdir(parents=True, exist_ok=True)
     output_json.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
