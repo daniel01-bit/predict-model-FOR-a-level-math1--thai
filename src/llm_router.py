@@ -18,8 +18,10 @@ import os
 import re
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Type, TypeVar
+from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
@@ -29,6 +31,13 @@ from pydantic import BaseModel
 
 from src import run_log
 from src.rate_limiter import GLOBAL_LIMITER
+
+try:
+    _QUOTA_TZ = ZoneInfo("America/Los_Angeles")
+except Exception:  # Windows without the tzdata package: fall back to Pacific standard time (no DST)
+    from datetime import timedelta, timezone
+
+    _QUOTA_TZ = timezone(timedelta(hours=-8))
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -160,7 +169,8 @@ GEMINI_FREE_QUOTA_DEFAULTS: dict[str, dict[str, int]] = {
 
 
 def _today_key() -> str:
-    return time.strftime("%Y-%m-%d")
+    """Quota day as Google counts it: Gemini RPD resets at midnight Pacific time (about 14:00-15:00 in Thailand)."""
+    return datetime.now(_QUOTA_TZ).strftime("%Y-%m-%d")
 
 
 def _load_quota_state_unlocked() -> None:
@@ -184,8 +194,8 @@ def _save_quota_state_unlocked() -> None:
         _QUOTA_FILE.parent.mkdir(parents=True, exist_ok=True)
         payload = {"date": _QUOTA_LOADED_DATE or _today_key(), "models": _QUOTA_STATE}
         _QUOTA_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[llm-router] warning: could not save quota state to {_QUOTA_FILE} ({exc})", flush=True)
 
 
 def _parse_duration_seconds(msg: str) -> float | None:
@@ -625,7 +635,7 @@ def _post_with_retry(
                 wait_s = 1.5 * (2**attempt)
                 if cancel_event is not None:
                     if cancel_event.wait(wait_s):
-                        raise JobCancelledError("Job cancelled by user")
+                        raise JobCancelledError("Job cancelled by user") from None
                 else:
                     time.sleep(wait_s)
                 continue
@@ -732,7 +742,7 @@ def generate_structured_json(
                         )
                         if cancel_event is not None:
                             if cancel_event.wait(wait_s):
-                                raise JobCancelledError("Job cancelled by user")
+                                raise JobCancelledError("Job cancelled by user") from None
                         else:
                             time.sleep(wait_s)
                         continue
