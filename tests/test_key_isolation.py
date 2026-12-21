@@ -76,6 +76,7 @@ def test_streamlit_sessions_do_not_share_keys(monkeypatch) -> None:
     monkeypatch.delenv("ENABLE_OLLAMA", raising=False)
 
     alice = testing.AppTest.from_file(str(APP), default_timeout=60).run()
+    alice.button(key="open_keys").click().run()
     alice.text_input(key="input_key_gemini").input("AIza-ALICE-SECRET")
     alice.button(key="save_key_gemini").click().run()
     assert alice.session_state["user_api_keys"] == {"gemini": "AIza-ALICE-SECRET"}
@@ -83,9 +84,11 @@ def test_streamlit_sessions_do_not_share_keys(monkeypatch) -> None:
 
     bob = testing.AppTest.from_file(str(APP), default_timeout=60).run()
     assert "user_api_keys" in bob.session_state and bob.session_state["user_api_keys"] == {}
-    # Bob has no configured model, so the "no API key" notice is shown and no key is usable.
-    assert any("ยังไม่ได้ใส่ API Key" in m.value for m in bob.markdown)
+    # Bob has no configured model, so the app asks for a key and no key is usable.
+    assert bob.button(key="open_keys").label == "ใส่ API Key"
     assert not bob.selectbox  # no model to pick until Bob adds his own key
     # No text box for an Ollama URL is rendered on the public app.
+    bob.button(key="open_keys").click().run()
     keys = {t.key for t in bob.text_input}
+    assert "input_key_gemini" in keys
     assert "input_key_ollama" not in keys

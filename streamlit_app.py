@@ -1,19 +1,17 @@
-"""Streamlit Cloud edition of Predict A-Level Math 1 — matching web/index.html pixel-for-pixel.
+"""Streamlit Cloud edition of Predict A-Level Math 1.
 
-Layout & Flow parity with web/index.html:
+Layout & flow:
 - Hidden Streamlit chrome (#MainMenu, header, footer) + true-black background + Olive/Purple/Crimson bottom ambient aura
-- Centered compact Top Bar (Model selector pill + API Keys popover)
-- Pinned Top-Right Real-Time Quota & Live AI Activity HUD
-- Pure centered multilingual greeting (swaps to exact spinning π-digit SVG donut while generating)
-- Step 1: 3 vertically stacked floating oval pills (QUESTION, MINI-TEST, MOCK-TEST)
-- Step 2: Post-mode 3-Level Difficulty Slider (Level 1 Olive, Level 2 Purple, Level 3 Crimson)
+- Home page in home_page.py: rotating multilingual greeting, mode pills that open in place to pick a level
+  (1 Olive, 2 Purple, 3 Crimson), a warm-up question, exams of this session, forecast teaser
+- Other views: centered compact Top Bar (Model selector pill + API Keys popover) + pinned Quota & AI Activity HUD
+- While generating: spinning π-digit SVG donut + one answer bubble filled per finished question
 - Interactive QUESTION quiz + A4 PDF download & HTML preview for MINI-TEST / MOCK-TEST
 """
 
 from __future__ import annotations
 
 import html
-import json
 import os
 import random
 import re
@@ -25,6 +23,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import home_page as hp
 from exam_page import exam_status, exam_title, render_exam_room, render_report, start_attempt
 from src import exam_session as es
 from src import run_log
@@ -87,62 +86,6 @@ LEVEL_THEMES = {
         "aura_mid": "rgba(127, 29, 29, 0.25)",
     },
 }
-
-MODE_LABELS = {
-    "question": ("QUESTION", "1 ข้อ • ตรวจทันที"),
-    "mini_test": ("MINI-TEST", "15 ข้อ"),
-    "mock_test": ("MOCK-TEST", "30 ข้อ • แนวปี 2570"),
-}
-
-# 7 Languages x 3 Greetings = 21 Randomized Greetings (exact parity with web/index.html)
-GREETINGS = [
-    ("TH", "เราจะเริ่มจากตรงไหนก่อนดี"),
-    ("TH", "พร้อมลุยข้อสอบ A-Level คณิต 1 วันนี้ไหม"),
-    ("TH", "เลือกโหมดด้านล่าง แล้วมาวัดฝีมือกันเลย"),
-    ("DE", "Wo sollen wir anfangen?"),
-    ("DE", "Bereit für die nächste Mathe-Challenge?"),
-    ("DE", "Lass uns heute eine neue Prüfung simulieren"),
-    ("EN", "Where should we start?"),
-    ("EN", "Ready to tackle A-Level Math today?"),
-    ("EN", "Pick a test mode and let's begin"),
-    ("FR", "Par où commençons-nous ?"),
-    ("FR", "Prêt pour un défi de mathématiques ?"),
-    ("FR", "Choisis un mode d'examen pour démarrer"),
-    ("RU", "С чего начнём сегодня?"),
-    ("RU", "Готовы решить новый тест по математике?"),
-    ("RU", "Выберите режим и приступим к задаче"),
-    ("ZH", "我们从哪里开始？"),
-    ("ZH", "准备好挑战今天的数学模拟题了吗？"),
-    ("ZH", "选一种模式，马上开始演练"),
-    ("JA", "どこから始めましょうか？"),
-    ("JA", "今日の数学模試に挑戦しますか？"),
-    ("JA", "モードを選んで始めましょう"),
-]
-
-# 7 Languages x 3 Challenging Greetings (active on Difficulty Picker step)
-CHALLENGE_GREETINGS = [
-    ("TH", "แน่จริงก็เลื่อนไป Level 3 สิ"),
-    ("TH", "ไหวแค่ไหน... ลองเลือกระดับความโหดดูเลย"),
-    ("TH", "กล้าท้าชนโจทย์คัดแยกคะแนนไหมล่ะ"),
-    ("DE", "Traust du dich an Level 3 heran?"),
-    ("DE", "Wie hart darf die Prüfung heute sein?"),
-    ("DE", "Zeig mir, was du wirklich draufhast"),
-    ("EN", "Dare to slide it all the way to Level 3?"),
-    ("EN", "How tough do you think you are?"),
-    ("EN", "Pick your pain. Prove your math."),
-    ("FR", "Oses-tu tenter le niveau 3 ?"),
-    ("FR", "Jusqu'où iras-tu dans la difficulté ?"),
-    ("FR", "Montre-moi ce que tu vaux vraiment"),
-    ("RU", "Рискнёшь выбрать 3-й уровень?"),
-    ("RU", "Насколько сложные задачи ты потянешь?"),
-    ("RU", "Докажи, что тебе это по зубам"),
-    ("ZH", "敢直接拉到 Level 3 挑战吗？"),
-    ("ZH", "你的数学极限到底在哪里？"),
-    ("ZH", "选个难度，看看你有多强"),
-    ("JA", "レベル3に挑む覚悟はあるか？"),
-    ("JA", "どこまで本気を出せるかな？"),
-    ("JA", "難易度を選んで、実力を証明しろ"),
-]
 
 PI_DIGITS = (
     "3.14159265358979323846264338327950288419716939937510"
@@ -425,26 +368,6 @@ def _inject_original_css(level: int) -> None:
     }}
   }}
 
-  /* Centered Greeting */
-  .greeting-wrap {{
-    text-align: center;
-    margin: 54px 0 40px;
-  }}
-  .greeting-text {{
-    font-size: clamp(26px, 4.2vw, 38px);
-    font-weight: 500;
-    letter-spacing: -0.02em;
-    color: #f8fafc;
-    margin-bottom: 8px;
-  }}
-  .lang-tag {{
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 11px;
-    letter-spacing: 0.12em;
-    color: #9ca3af;
-    opacity: 0.72;
-  }}
-
   /* Dead-Center Spinning π-Digit Donut Loader (matching web/index.html) */
   .donut-stage {{
     width: 100%;
@@ -484,99 +407,6 @@ def _inject_original_css(level: int) -> None:
     user-select: none;
   }}
 
-  /* Exact Floating Stacked Oval Mode Pills — pixel-matched to web/index.html */
-  .st-key-pill_question,
-  .st-key-pill_mini,
-  .st-key-pill_mock,
-  .st-key-pill_dash,
-  .st-key-pill_sample {{
-    max-width: 440px !important;
-    margin: 0 auto 14px !important;
-  }}
-  .st-key-pill_question button,
-  .st-key-pill_mini button,
-  .st-key-pill_mock button,
-  .st-key-pill_dash button,
-  .st-key-pill_sample button {{
-    width: 100% !important;
-    min-height: 82px !important;
-    border-radius: 999px !important;
-    background: rgba(24, 25, 31, 0.90) !important;
-    border: 1px solid rgba(255, 255, 255, 0.11) !important;
-    color: #f3f4f6 !important;
-    padding: 18px 24px 18px 26px !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    gap: 14px !important;
-    text-align: left !important;
-    transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease !important;
-  }}
-  .st-key-pill_question button > div,
-  .st-key-pill_mini button > div,
-  .st-key-pill_mock button > div,
-  .st-key-pill_dash button > div,
-  .st-key-pill_sample button > div {{
-    flex: 1 !important;
-    text-align: left !important;
-  }}
-  .st-key-pill_question button p,
-  .st-key-pill_mini button p,
-  .st-key-pill_mock button p,
-  .st-key-pill_dash button p,
-  .st-key-pill_sample button p {{
-    margin: 0 !important;
-    white-space: pre-line !important;
-    line-height: 1.48 !important;
-    font-size: 12.5px !important;
-    color: #9ca3af !important;
-    text-align: left !important;
-  }}
-  .st-key-pill_question button p::first-line,
-  .st-key-pill_mini button p::first-line,
-  .st-key-pill_mock button p::first-line,
-  .st-key-pill_dash button p::first-line,
-  .st-key-pill_sample button p::first-line {{
-    font-size: 15px !important;
-    font-weight: 600 !important;
-    letter-spacing: 0.06em !important;
-    color: #f3f4f6 !important;
-  }}
-  .st-key-pill_question button::after,
-  .st-key-pill_mini button::after,
-  .st-key-pill_mock button::after,
-  .st-key-pill_dash button::after,
-  .st-key-pill_sample button::after {{
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 11.5px;
-    color: #d9eab8;
-    background: rgba(107, 142, 35, 0.20);
-    border: 1px solid rgba(132, 169, 77, 0.34);
-    padding: 5px 12px;
-    border-radius: 999px;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }}
-  .st-key-pill_question button::after {{ content: "1 ข้อ • ตรวจทันที"; }}
-  .st-key-pill_mini button::after {{ content: "15 ข้อ"; }}
-  .st-key-pill_mock button::after {{ content: "30 ข้อ • แนวปี 2570"; }}
-  .st-key-pill_dash button::after {{ content: "ผลที่บันทึกไว้"; }}
-  .st-key-pill_sample button::after {{ content: "ไม่ต้องใช้คีย์"; }}
-  .st-key-pill_sample button,
-  .st-key-pill_mock button {{
-    border-color: rgba(132, 169, 77, 0.40) !important;
-  }}
-  .st-key-pill_question button:hover,
-  .st-key-pill_mini button:hover,
-  .st-key-pill_mock button:hover,
-  .st-key-pill_dash button:hover,
-  .st-key-pill_sample button:hover {{
-    transform: translateY(-2px) !important;
-    background: rgba(34, 37, 48, 0.96) !important;
-    border-color: rgba(132, 169, 77, 0.52) !important;
-    box-shadow: 0 10px 30px rgba(74, 112, 38, 0.30) !important;
-  }}
-
   /* General pill buttons (Difficulty panel, quiz actions, popover) */
   .stButton button, .stDownloadButton button, div[data-testid="stPopover"] button {{
     border-radius: 999px !important;
@@ -597,14 +427,7 @@ def _inject_original_css(level: int) -> None:
     color: #ffffff !important;
   }}
 
-  /* Step 2 Difficulty Panel card */
-  .diff-card {{
-    background: rgba(20, 21, 26, 0.94);
-    border: 1px solid {t['accent']}66;
-    border-radius: 24px;
-    padding: 22px 24px;
-    margin-bottom: 14px;
-  }}
+  /* Card header row and level badge */
   .diff-meta-row {{
     display: flex;
     flex-wrap: wrap;
@@ -612,14 +435,6 @@ def _inject_original_css(level: int) -> None:
     justify-content: space-between;
     align-items: center;
     margin-bottom: 12px;
-  }}
-  .diff-chip {{
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 11.5px;
-    color: #9ca3af;
-    border: 1px solid rgba(255,255,255,0.12);
-    border-radius: 999px;
-    padding: 3px 10px;
   }}
   .diff-badge {{
     font-family: 'JetBrains Mono', monospace;
@@ -631,18 +446,6 @@ def _inject_original_css(level: int) -> None:
     border-radius: 999px;
     padding: 3px 11px;
   }}
-  .diff-desc {{
-    background: rgba(255,255,255,0.03);
-    border: 1px solid rgba(255,255,255,0.07);
-    border-radius: 14px;
-    padding: 12px 14px;
-    margin: 2px 0 16px;
-    font-size: 13px;
-    color: #d1d5db;
-    line-height: 1.6;
-  }}
-  .diff-desc strong {{ color: #f8fafc; }}
-
   /* Quiz & Result Surface */
   .studio-card {{
     background: rgba(20, 21, 26, 0.94);
@@ -709,28 +512,6 @@ def _inject_original_css(level: int) -> None:
     background: #fbbf24; flex-shrink: 0;
     box-shadow: 0 0 10px rgba(251, 191, 36, 0.7);
   }}
-  .nokey-note {{
-    margin-top: 12px;
-    padding: 11px 14px;
-    border-radius: 14px;
-    background: rgba(251, 191, 36, 0.07);
-    border: 1px solid rgba(251, 191, 36, 0.28);
-    color: #fde68a;
-    font-size: 13px;
-    line-height: 1.55;
-  }}
-
-  /* ---------- Home: exams of this session + quiet extras ---------- */
-  .st-key-shelf, .st-key-home_extras {{
-    max-width: 440px !important;
-    margin: 0 auto 10px !important;
-    gap: 8px !important;
-  }}
-  .st-key-shelf button {{
-    min-height: 48px !important;
-    border-color: {t['accent']}80 !important;
-  }}
-
   /* ---------- Compact quota HUD on narrow screens ---------- */
   @media (max-width: 1040px) {{
     .quota-hud-fixed {{
@@ -759,45 +540,6 @@ def _inject_original_css(level: int) -> None:
     font-size: 13.5px !important;
   }}
 
-  /* ---------- Difficulty picker card ---------- */
-  .st-key-diffcard {{
-    background: rgba(20, 21, 26, 0.94);
-    border: 1px solid {t['accent']}66;
-    border-radius: 24px;
-    padding: 20px 22px 22px !important;
-    margin-bottom: 6px;
-    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.40), 0 0 0 1px rgba(255,255,255,0.02) inset;
-    gap: 12px !important;
-  }}
-  .diff-step {{
-    font-size: 12.5px;
-    color: #9ca3af;
-  }}
-  .st-key-diffcard [data-testid="stButtonGroup"] button {{
-    min-height: 44px !important;
-    border-radius: 999px !important;
-    background: rgba(255, 255, 255, 0.03) !important;
-    border: 1px solid rgba(255, 255, 255, 0.12) !important;
-    color: #d1d5db !important;
-    font-size: 13px !important;
-    font-weight: 500 !important;
-  }}
-  .st-key-diffcard [data-testid="stButtonGroup"] button[aria-checked="true"] {{
-    background: {t['accent']}2e !important;
-    border-color: {t['accent']} !important;
-    color: #ffffff !important;
-    box-shadow: 0 0 18px {t['aura_mid']} !important;
-  }}
-  .st-key-diffcard [data-testid="stButtonGroup"] > div {{
-    gap: 8px !important;
-    flex-wrap: nowrap !important;
-  }}
-  .st-key-diffcard [data-testid="stButtonGroup"] button {{
-    flex: 1 1 0 !important;
-    min-width: 0 !important;
-    padding: 6px 8px !important;
-    white-space: nowrap !important;
-  }}
   .stButton button:disabled, div[data-testid="stPopover"] button:disabled {{
     opacity: 0.45 !important;
     cursor: not-allowed !important;
@@ -915,107 +657,6 @@ def _inject_original_css(level: int) -> None:
     )
 
 
-def _render_rotating_greeting(
-    pool: list[tuple[str, str]],
-    initial: tuple[str, str],
-    height: int = 136,
-    interval_ms: int = 5500,
-) -> None:
-    """Render an auto-rotating 7-language greeting matching web/index.html (zero server reruns)."""
-    items_json = json.dumps(
-        [{"lang": lang, "text": text} for lang, text in pool],
-        ensure_ascii=False,
-    ).replace("</", "<\\/")
-    init_lang, init_text = initial
-    try:
-        init_idx = pool.index(initial)
-    except ValueError:
-        init_idx = 0
-
-    snippet = f"""<!DOCTYPE html>
-<html lang="th">
-<head>
-<meta charset="UTF-8">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500&family=Noto+Sans+Thai:wght@500&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
-<style>
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  html, body {{
-    width: 100%;
-    height: 100%;
-    background: transparent;
-    color: #f8fafc;
-    font-family: 'Inter', 'Noto Sans Thai', system-ui, sans-serif;
-    overflow: hidden;
-    -webkit-font-smoothing: antialiased;
-  }}
-  .wrap {{
-    width: 100%;
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    gap: 8px;
-    padding: 4px 8px;
-  }}
-  .txt {{
-    font-size: clamp(24px, 5.2vw, 36px);
-    font-weight: 500;
-    letter-spacing: -0.02em;
-    line-height: 1.25;
-    color: #f8fafc;
-    transition: opacity 0.45s ease, transform 0.45s ease;
-  }}
-  .txt.fading {{
-    opacity: 0;
-    transform: translateY(6px);
-  }}
-  .lang {{
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 11px;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: #9ca3af;
-    opacity: 0.72;
-    transition: opacity 0.45s ease;
-  }}
-  .lang.fading {{
-    opacity: 0;
-  }}
-</style>
-</head>
-<body>
-  <div class="wrap">
-    <div id="gTxt" class="txt">{html.escape(init_text)}</div>
-    <div id="gLang" class="lang">{html.escape(init_lang)}</div>
-  </div>
-  <script>
-    const POOL = {items_json};
-    let lastIdx = {init_idx};
-    const elTxt = document.getElementById("gTxt");
-    const elLang = document.getElementById("gLang");
-    function rotate() {{
-      if (!POOL.length) return;
-      let idx = Math.floor(Math.random() * POOL.length);
-      if (idx === lastIdx) idx = (idx + 1) % POOL.length;
-      lastIdx = idx;
-      elTxt.classList.add("fading");
-      elLang.classList.add("fading");
-      setTimeout(() => {{
-        elTxt.textContent = POOL[idx].text;
-        elLang.textContent = POOL[idx].lang;
-        elTxt.classList.remove("fading");
-        elLang.classList.remove("fading");
-      }}, 320);
-    }}
-    setInterval(rotate, {int(interval_ms)});
-  </script>
-</body>
-</html>"""
-    _iframe(snippet, height)
-
-
 def _render_pi_donut_html(accent: str, bright: str) -> str:
     start = 0 if random.random() < 0.4 else random.randint(0, len(PI_DIGITS) - 36)
     ring_digits = PI_DIGITS[start : start + 35]
@@ -1044,10 +685,11 @@ def _show_user_guide_dialog() -> None:
     with tab_use:
         st.markdown(
             """
-**1. เลือกโมเดล AI ที่ด้านบน**
-- เมนูด้านบนจะแสดงเฉพาะ AI ที่เชื่อมต่อ API Key แล้ว หากยังไม่มีให้กดปุ่ม **`🔑 ใส่ API Key`** ที่แถบด้านบนเพื่อใส่คีย์ก่อน
+**1. ใส่ API Key แล้วเลือกโมเดล AI ที่ด้านบน**
+- กดปุ่ม **ใส่ API Key** ที่มุมขวาบน ใส่แล้วปุ่มนี้จะเปลี่ยนเป็นชื่อโมเดลกับโควตาที่เหลือ กดเพื่อเปลี่ยนโมเดลหรือเพิ่มคีย์ได้
+- ยังไม่มีคีย์ก็กด **ลองทำเลย** เพื่อทำชุดตัวอย่าง 15 ข้อ หรือทำข้ออุ่นเครื่องในหน้าแรกได้
 
-**2. เลือกรูปแบบข้อสอบที่ต้องการสร้าง**
+**2. กดรูปแบบข้อสอบที่ต้องการสร้าง แถบจะเปิดให้เลือกระดับ**
 - **QUESTION (1 ข้อ):** สุ่มโจทย์ 1 ข้อ เลือกบทที่อยากฝึกได้ ตรวจคำตอบบนหน้าเว็บทันทีพร้อมเฉลยและจุดหลอก
 - **MINI-TEST (15 ข้อ):** คละ 15 บท (ปรนัย 12 + อัตนัย 3) ทำบนเว็บแบบจับเวลา หรือโหลดเป็น **A4 PDF ตัวข้อสอบ + เฉลยละเอียด**
 - **MOCK-TEST (30 ข้อ):** ข้อสอบจำลอง A-Level คณิต 1 ครบ 30 ข้อตาม Blueprint จริงจากโมเดลทำนาย (ปรนัย 25 + อัตนัย 5)
@@ -1063,7 +705,7 @@ def _show_user_guide_dialog() -> None:
 
 **4. การตรวจคำตอบด้วยโปรแกรมคำนวณ (SymPy)**
 - ตัวเลขและคำตอบของทุกข้อมาจากโค้ด **SymPy** ของระบบเอง AI แค่เขียนโจทย์ภาษาไทย แล้วระบบเทียบเฉลยของ AI กับคำตอบนั้นทางคณิตศาสตร์ก่อนแสดงผล (ยังไม่ได้รับประกันว่าภาษาไม่กำกวม)
-- ดูโควตาที่เหลือได้ที่กล่องโควตา (มุมขวาบนบนคอม หรือใต้แถบเมนูบนมือถือ) ปุ่ม **สุ่มข้อถัดไป** และ **เริ่มสร้างข้อสอบ** จะใช้โควตา AI
+- ดูโควตาที่เหลือได้ที่มุมขวาบน ปุ่ม **สุ่มข้อถัดไป** และ **สร้างข้อสอบ** จะใช้โควตา AI
             """
         )
     with tab_api:
@@ -1072,7 +714,7 @@ def _show_user_guide_dialog() -> None:
 **Google Gemini (แนะนำ • มีโควตาฟรีทุกวัน)**
 1. เข้าไปที่ [aistudio.google.com/apikey](https://aistudio.google.com/apikey) แล้วล็อกอินด้วยบัญชี Google
 2. กดปุ่ม **Create API Key** แล้วคัดลอกคีย์ที่ได้ (ขึ้นต้นด้วย `AIza...`)
-3. กดปุ่ม **`API Keys`** ด้านบนของเว็บ วางลงช่อง `GEMINI_API_KEY` แล้วกด **บันทึก**
+3. กดปุ่ม **ใส่ API Key** ด้านบนของเว็บ วางลงช่อง Google Gemini แล้วกด **บันทึก**
 
 **OpenAI / Anthropic Claude / OpenRouter (แบบเติมเงิน)**
 - **OpenAI:** ขอคีย์ที่ [platform.openai.com/api-keys](https://platform.openai.com/api-keys) → ใส่ช่อง `OPENAI_API_KEY`
@@ -1109,7 +751,7 @@ def _key_format_hint(provider_id: str, key: str) -> str | None:
 
 
 def _render_api_key_form(providers: list[dict]) -> None:
-    st.caption("คีย์เก็บไว้ในแท็บนี้เท่านั้น ผู้ใช้คนอื่นมองไม่เห็นและใช้ไม่ได้ ปิดแท็บแล้วหายไป · ดูวิธีขอคีย์ฟรีใน 📖 คู่มือใช้งาน")
+    st.caption("คีย์เก็บไว้ในแท็บนี้เท่านั้น ผู้ใช้คนอื่นมองไม่เห็นและใช้ไม่ได้ ปิดแท็บแล้วหายไป · ดูวิธีขอคีย์ฟรีในคู่มือใช้งาน")
     saved = _session_api_keys()
     for p in providers:
         if p["id"] == "ollama":
@@ -1139,6 +781,82 @@ def _render_api_key_form(providers: list[dict]) -> None:
             st.rerun()
 
 
+@st.dialog("ใส่ API Key")
+def _show_key_dialog() -> None:
+    _render_api_key_form(list_provider_status())
+
+
+def _quota_view(provider: str, model: str, theme: dict) -> dict:
+    """What the quota box shows: percent left, bar colours and short Thai texts."""
+    q_stat = get_quota_status(provider, model)
+    out_of_quota = q_stat["status"] in ("exhausted_rpd", "limited_rpm")
+    low = q_stat["status"] == "low"
+    return {
+        "pct": max(0, min(100, int(q_stat.get("pct", 100)))),
+        "dot": "#f87171" if out_of_quota else "#fbbf24" if low else "#34d399",
+        "bar": (
+            "linear-gradient(90deg, #ef4444, #f87171)"
+            if out_of_quota
+            else "linear-gradient(90deg, #f59e0b, #fbbf24)"
+            if low
+            else f"linear-gradient(90deg, {theme['accent']}, {theme['bright']})"
+        ),
+        "left": (
+            "ฟรีไม่จำกัด"
+            if provider == "ollama"
+            else f"ใช้ไปวันนี้ {q_stat.get('rpd_used', 0)} ครั้ง"
+            if q_stat.get("unlimited")
+            else f"เหลือ {q_stat.get('rpd_remaining', 0)}/{q_stat.get('rpd_limit', 0)}"
+        ),
+        "right": (
+            "Max ∞"
+            if provider == "ollama"
+            else "คิดเงินตามใช้จริง"
+            if q_stat.get("unlimited")
+            else f"RPM {q_stat.get('rpm_used', 0)}/{q_stat.get('rpm_limit', 0)}"
+        ),
+        "activity": str((q_stat.get("activity") or {}).get("text", "พร้อมใช้งาน")),
+    }
+
+
+def _model_picker(model_options: list[tuple[str, str, str]], busy: bool) -> str:
+    # The option is the model itself, not its position: adding or removing a key changes
+    # the positions and used to switch the student to another model silently.
+    labels = {f"{pid}|{m}": label for label, pid, m in model_options}
+    return st.selectbox(
+        "โมเดล AI",
+        list(labels),
+        format_func=lambda o: labels.get(o, o),
+        label_visibility="collapsed",
+        key="model_selector",
+        disabled=busy,
+    )
+
+
+def _home_top_bar(model_options: list[tuple[str, str, str]], busy: bool, theme: dict) -> tuple[str, str]:
+    if not model_options:
+        hp.render_top_bar(
+            model_label=None, quota_text="", quota_pct=0, busy=busy,
+            show_guide=_show_user_guide_dialog, ask_key=_show_key_dialog, model_panel=lambda: None,
+        )
+        return "", ""
+    # The button that opens the picker is drawn before the picker, so read its value from the session.
+    known = [f"{pid}|{m}" for _label, pid, m in model_options]
+    current = st.session_state.get("model_selector")
+    provider, model = (current if current in known else known[0]).split("|", 1)
+    quota = _quota_view(provider, model, theme)
+
+    def panel() -> None:
+        _model_picker(model_options, busy)
+        st.caption(f"{quota['left']} · {quota['right']} · {quota['activity']}")
+
+    hp.render_top_bar(
+        model_label=model, quota_text=quota["left"], quota_pct=quota["pct"], busy=busy,
+        show_guide=_show_user_guide_dialog, ask_key=_show_key_dialog, model_panel=panel,
+    )
+    return provider, model
+
+
 def main() -> None:
     st.set_page_config(
         page_title="A-Level Math 1 — AI Exam Studio",
@@ -1154,7 +872,7 @@ def main() -> None:
 
 def _render_app() -> None:
 
-    # Session state machine matching web/index.html: home | difficulty | result
+    # Session state machine home (pending_mode = the pill that is open) | dashboard | exam | result
     if "view" not in st.session_state:
         st.session_state.view = "home"
     if "pending_mode" not in st.session_state:
@@ -1162,9 +880,7 @@ def _render_app() -> None:
     if "difficulty_level" not in st.session_state:
         st.session_state.difficulty_level = 1
     if "greeting" not in st.session_state:
-        st.session_state.greeting = random.choice(GREETINGS)
-    if "challenge_greeting" not in st.session_state:
-        st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
+        hp.pick_greetings()
     if "last_result" not in st.session_state:
         st.session_state.last_result = None
     if "checked_single" not in st.session_state:
@@ -1177,9 +893,12 @@ def _render_app() -> None:
     gen_request = st.session_state.pop("gen_request", None)
     busy = gen_request is not None
 
-    level = int(st.session_state.difficulty_level) if st.session_state.view != "home" else 1
+    on_home = st.session_state.view == "home"
+    level = int(st.session_state.difficulty_level) if not on_home or st.session_state.pending_mode else 1
     theme = LEVEL_THEMES[level]
     _inject_original_css(level)
+    if on_home:
+        hp.inject_css(level)
 
     if st.session_state.view == "exam" and not busy:
         res = st.session_state.last_result
@@ -1203,37 +922,29 @@ def _render_app() -> None:
         for m in p["models"]:
             model_options.append((f"{p['label']} — {m}", p["id"], m))
 
-    with st.container(key="topbar"):
-        col_guide, top_l, top_r = st.columns([1.15, 3.2, 1.05], vertical_alignment="center")
-        with col_guide:
-            if st.button("📖 คู่มือใช้งาน", key="open_guide_btn", disabled=busy):
-                _show_user_guide_dialog()
-        with top_l:
-            if model_options:
-                # The option is the model itself, not its position: adding or removing a key changes
-                # the positions and used to switch the student to another model silently.
-                labels = {f"{pid}|{m}": label for label, pid, m in model_options}
-                picked_model = st.selectbox(
-                    "โมเดล AI",
-                    list(labels),
-                    format_func=lambda o: labels.get(o, o),
-                    label_visibility="collapsed",
-                    key="model_selector",
-                    disabled=busy,
-                )
-                selected_provider, selected_model = picked_model.split("|", 1)
-            else:
-                selected_provider, selected_model = "", ""
-                st.markdown(
-                    '<div class="nokey-pill"><span class="nokey-dot"></span>'
-                    "ยังไม่ได้ใส่ API Key · กดปุ่ม 🔑 เพื่อเริ่มใช้งาน</div>",
-                    unsafe_allow_html=True,
-                )
+    if on_home:
+        selected_provider, selected_model = _home_top_bar(model_options, busy, theme)
+    else:
+        with st.container(key="topbar"):
+            col_guide, top_l, top_r = st.columns([1.15, 3.2, 1.05], vertical_alignment="center")
+            with col_guide:
+                if st.button("📖 คู่มือใช้งาน", key="open_guide_btn", disabled=busy):
+                    _show_user_guide_dialog()
+            with top_l:
+                if model_options:
+                    selected_provider, selected_model = _model_picker(model_options, busy).split("|", 1)
+                else:
+                    selected_provider, selected_model = "", ""
+                    st.markdown(
+                        '<div class="nokey-pill"><span class="nokey-dot"></span>'
+                        "ยังไม่ได้ใส่ API Key · กดปุ่ม 🔑 เพื่อเริ่มใช้งาน</div>",
+                        unsafe_allow_html=True,
+                    )
 
-        with top_r:
-            keys_label = "🔑 API Keys" if model_options else "🔑 ใส่ API Key"
-            with st.popover(keys_label, width="stretch", disabled=busy):
-                _render_api_key_form(providers)
+            with top_r:
+                keys_label = "🔑 API Keys" if model_options else "🔑 ใส่ API Key"
+                with st.popover(keys_label, width="stretch", disabled=busy):
+                    _render_api_key_form(providers)
 
     key_flash = st.session_state.pop("key_flash", None)
     if key_flash:
@@ -1241,53 +952,23 @@ def _render_app() -> None:
         st.toast(key_flash[1], icon="✅" if ok else "⚠️", duration="short" if ok else "long")
 
     # Pinned Top-Right Real-Time Quota HUD
-    if selected_provider and selected_model:
-        q_stat = get_quota_status(selected_provider, selected_model)
-        pct = max(0, min(100, int(q_stat.get("pct", 100))))
-        dot_color = (
-            "#f87171"
-            if q_stat["status"] in ("exhausted_rpd", "limited_rpm")
-            else "#fbbf24"
-            if q_stat["status"] == "low"
-            else "#34d399"
-        )
-        bar_grad = (
-            "linear-gradient(90deg, #ef4444, #f87171)"
-            if q_stat["status"] in ("exhausted_rpd", "limited_rpm")
-            else "linear-gradient(90deg, #f59e0b, #fbbf24)"
-            if q_stat["status"] == "low"
-            else f"linear-gradient(90deg, {theme['accent']}, {theme['bright']})"
-        )
-        left_txt = (
-            "ฟรีไม่จำกัด"
-            if selected_provider == "ollama"
-            else f"ใช้ไปวันนี้ {q_stat.get('rpd_used', 0)} ครั้ง"
-            if q_stat.get("unlimited")
-            else f"เหลือ {q_stat.get('rpd_remaining', 0)}/{q_stat.get('rpd_limit', 0)}"
-        )
-        right_txt = (
-            "Max ∞"
-            if selected_provider == "ollama"
-            else "คิดเงินตามใช้จริง"
-            if q_stat.get("unlimited")
-            else f"RPM {q_stat.get('rpm_used', 0)}/{q_stat.get('rpm_limit', 0)}"
-        )
-        act_txt = (q_stat.get("activity") or {}).get("text", "พร้อมใช้งาน")
+    if selected_provider and selected_model and not on_home:
+        quota = _quota_view(selected_provider, selected_model, theme)
         st.markdown(
             f"""
 <div class="quota-hud-fixed">
   <div class="qh-model">
-    <span class="qh-dot" style="background:{dot_color};"></span>
+    <span class="qh-dot" style="background:{quota['dot']};"></span>
     <span>{selected_provider.capitalize()}</span>
     <span style="opacity:0.4;">•</span>
     <strong style="color:#f3f4f6; font-family:'JetBrains Mono',monospace;">{selected_model}</strong>
   </div>
   <div class="qh-row">
-    <span>{left_txt}</span>
-    <span class="qh-num">{right_txt}</span>
+    <span>{quota['left']}</span>
+    <span class="qh-num">{quota['right']}</span>
   </div>
-  <div class="qh-track"><div class="qh-fill" style="width:{pct}%; background:{bar_grad};"></div></div>
-  <div class="qh-act">{html.escape(str(act_txt))}</div>
+  <div class="qh-track"><div class="qh-fill" style="width:{quota['pct']}%; background:{quota['bar']};"></div></div>
+  <div class="qh-act">{html.escape(quota['activity'])}</div>
 </div>
             """,
             unsafe_allow_html=True,
@@ -1299,13 +980,18 @@ def _render_app() -> None:
 
     def _run_generation(mode: str, chosen_level: int, chapter_id: str | None) -> None:
         if not selected_provider or not selected_model:
-            st.error("ยังไม่ได้ใส่ API Key — กดปุ่ม 🔑 ใส่ API Key ที่แถบด้านบนก่อนครับ")
+            st.error("ยังไม่ได้ใส่ API Key กดปุ่ม ใส่ API Key ที่แถบด้านบนก่อนครับ")
             st.button("← กลับไปเลือกใหม่", key="gen_back_nokey")
             return
         t_run = LEVEL_THEMES[chosen_level]
         donut_slot = st.empty()
         donut_slot.markdown(_render_pi_donut_html(t_run["accent"], t_run["bright"]), unsafe_allow_html=True)
-        prog_bar = st.progress(0.06, text=f"เชื่อมต่อ {selected_provider} ({selected_model}) • {t_run['badge']}...")
+        progress_slot = st.empty()
+
+        def show_progress(done: int, note: str) -> None:
+            progress_slot.markdown(hp.progress_pill(mode, chosen_level, done, note), unsafe_allow_html=True)
+
+        show_progress(0, f"กำลังเชื่อมต่อ {selected_model}")
         gen_started = False
         t_start = time.time()
         try:
@@ -1320,11 +1006,8 @@ def _render_app() -> None:
             out_dir = JOBS_DIR / job_id
 
             def on_progress(done: int, total: int, slot) -> None:
-                frac = max(0.08, min(0.95, done / max(1, total)))
-                prog_bar.progress(
-                    frac,
-                    text=f"ข้อ {done}/{total} • {_chapter_names().get(slot.chapter_id, slot.chapter_id)}",
-                )
+                chapter = _chapter_names().get(slot.chapter_id, slot.chapter_id)
+                show_progress(done, f"เสร็จแล้ว {done} จาก {total} ข้อ กำลังทำบท{chapter}" if done < total else "ครบแล้ว กำลังตรวจทาน")
 
             gen_started = True
             items = generate_mock_exam(
@@ -1362,11 +1045,11 @@ def _render_app() -> None:
             }
 
             if mode in ("mini_test", "mock_test"):
-                prog_bar.progress(0.96, text="กำลังจัดหน้า PDF มาตรฐาน A-Level รหัสวิชา 61...")
+                show_progress(len(items), "กำลังจัดหน้า PDF ข้อสอบและเฉลย")
                 _attach_pdf(payload)
 
             donut_slot.empty()
-            prog_bar.empty()
+            progress_slot.empty()
             if mode == "question":
                 st.session_state.checked_single = None
                 st.session_state.last_result = payload
@@ -1376,7 +1059,7 @@ def _render_app() -> None:
             st.rerun()
         except Exception as exc:
             donut_slot.empty()
-            prog_bar.empty()
+            progress_slot.empty()
             traceback.print_exc()
             detail = _redact_secrets(f"{type(exc).__name__}: {exc}")[:800]
             if not gen_started:
@@ -1409,55 +1092,17 @@ def _render_app() -> None:
         _run_generation(*gen_request)
         return
 
-    # ================= VIEW 1: HOME (Exact 3 Stacked Floating Oval Pills) =================
-    if st.session_state.view == "home":
-        _render_rotating_greeting(GREETINGS, st.session_state.greeting, height=150)
-        _render_exam_shelf()
-        if not selected_provider and st.button(
-            "ลองทำเลย\nชุดตัวอย่าง 15 ข้อ จับเวลา ตรวจคะแนน และดูบทที่ควรทบทวน",
-            key="pill_sample",
-            width="stretch",
-        ):
-            _open_exam(es.load_sample_exam())
-            st.rerun()
-        if st.button(
-            "QUESTION\nเลือกบทหรือสุ่ม 1 ข้อ ทำและตรวจคำตอบบนหน้าเว็บทันที",
-            key="pill_question",
-            width="stretch",
-        ):
-            st.session_state.pending_mode = "question"
-            st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
-            st.session_state.view = "difficulty"
-            st.rerun()
-
-        if st.button(
-            "MINI-TEST\nแบบทดสอบ 15 ข้อ สุ่มกระจายให้หลากหลายบทที่สุด",
-            key="pill_mini",
-            width="stretch",
-        ):
-            st.session_state.pending_mode = "mini_test"
-            st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
-            st.session_state.view = "difficulty"
-            st.rerun()
-
-        if st.button(
-            "MOCK-TEST\nข้อสอบจำลองเต็มชุด 30 ข้อ ตามแนวที่โมเดลทำนายไว้สำหรับปี 2570",
-            key="pill_mock",
-            width="stretch",
-        ):
-            st.session_state.pending_mode = "mock_test"
-            st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
-            st.session_state.view = "difficulty"
-            st.rerun()
-
-        if st.button(
-            "DASHBOARD\nดูผลที่บันทึกไว้: การสร้างโจทย์ คุณภาพ คำทำนายเทียบข้อสอบจริง และการทดลอง",
-            key="pill_dash",
-            width="stretch",
-        ):
-            st.session_state.view = "dashboard"
-            st.rerun()
-        _render_home_extras(show_sample=bool(selected_provider))
+    # ================= VIEW: HOME =================
+    if on_home:
+        hp.render_home(
+            level=level,
+            can_generate=bool(selected_provider),
+            chapter_names=_chapter_names(),
+            iframe=_iframe,
+            ask_key=_show_key_dialog,
+            open_exam=_open_exam,
+            request_generation=_request_generation,
+        )
         return
 
     # ================= VIEW: RESULTS DASHBOARD =================
@@ -1470,74 +1115,7 @@ def _render_app() -> None:
         render_dashboard()
         return
 
-    # ================= VIEW 2: STEP 2 DIFFICULTY SLIDER (Olive / Purple / Crimson) =================
-    if st.session_state.view == "difficulty":
-        mode = st.session_state.pending_mode or "mock_test"
-        mode_title, mode_badge = MODE_LABELS[mode]
-        chapter_choice = None
-        with st.container():
-            _render_rotating_greeting(
-                CHALLENGE_GREETINGS, st.session_state.challenge_greeting, height=125
-            )
-            with st.container(key="diffcard"):
-                st.markdown(
-                    f'''<div class="diff-meta-row"><span class="diff-chip">{mode_title} • {mode_badge}</span>'''
-                    '''<span class="diff-step">เลือกระดับความยาก</span></div>''',
-                    unsafe_allow_html=True,
-                )
-                picked = st.segmented_control(
-                    "ระดับความยาก",
-                    options=[1, 2, 3],
-                    default=level,
-                    format_func=lambda x: {1: "Lv.1 จริง", 2: "Lv.2 +50%", 3: "Lv.3 +125%"}[x],
-                    label_visibility="collapsed",
-                    width="stretch",
-                )
-                new_lv = int(picked or level)
-                if new_lv != level:
-                    st.session_state.difficulty_level = new_lv
-                    st.rerun()
-                st.markdown(
-                    f'''<div class="diff-desc"><strong>{theme['title']}</strong><br/>{theme['desc']}</div>''',
-                    unsafe_allow_html=True,
-                )
-                if mode == "question":
-                    names = _chapter_names()
-                    chapter_choice = st.selectbox(
-                        "บทที่อยากฝึก",
-                        [None, *names],
-                        format_func=lambda c: names[c] if c else "สุ่มทุกบท",
-                        key="chapter_choice",
-                    )
-                if not selected_provider:
-                    st.markdown(
-                        '<div class="nokey-note">ยังไม่ได้ใส่ API Key จึงยังสร้างข้อสอบไม่ได้ '
-                        "กดปุ่ม <b>🔑 ใส่ API Key</b> ที่แถบด้านบน (ขอคีย์ Gemini ได้ฟรี ดูวิธีใน 📖 คู่มือใช้งาน)</div>",
-                        unsafe_allow_html=True,
-                    )
-
-            b1, b2 = st.columns([1, 2])
-            with b1:
-                back_clicked = st.button("← ย้อนกลับ", width="stretch")
-            with b2:
-                start_clicked = st.button(
-                    "เริ่มสร้างข้อสอบ",
-                    type="primary",
-                    width="stretch",
-                    disabled=not selected_provider,
-                    help="ใช้โควตา AI ของคีย์ที่เลือก",
-                )
-
-        if back_clicked:
-            st.session_state.view = "home"
-            st.session_state.difficulty_level = 1
-            st.session_state.greeting = random.choice(GREETINGS)
-            st.rerun()
-        if start_clicked:
-            _request_generation(mode, new_lv, chapter_choice)
-        return
-
-    # ================= VIEW 3: RESULT (Interactive QUESTION or PDF Panel) =================
+    # ================= VIEW: RESULT (Interactive QUESTION or PDF Panel) =================
     res = st.session_state.last_result
     if not res:
         st.session_state.view = "home"
@@ -1742,6 +1320,7 @@ _MAX_EXAMS_PER_SESSION = 5
 
 def _go_home() -> None:
     st.session_state.view = "home"
+    st.session_state.pending_mode = None
     st.session_state.difficulty_level = 1
     st.rerun()
 
@@ -1752,6 +1331,7 @@ def _open_exam(res: dict) -> None:
     st.session_state.exams = [res, *others][:_MAX_EXAMS_PER_SESSION]
     st.session_state.last_result = res
     st.session_state.difficulty_level = int(res["difficulty_level"])
+    st.session_state.pending_mode = None
     st.session_state.view = "result"
 
 
@@ -1781,37 +1361,6 @@ def _attach_pdf(res: dict) -> None:
     except Exception:
         traceback.print_exc()
         res["pdf_warning"] = "สร้างไฟล์ PDF ไม่สำเร็จ ทำบนเว็บหรือดูตัวอย่างด้านล่างได้ตามปกติ และกดสร้าง PDF ใหม่ได้"
-
-
-def _render_exam_shelf() -> None:
-    exams = st.session_state.exams
-    if not exams:
-        return
-    with st.container(key="shelf"):
-        for res in exams:
-            if st.button(f"{exam_title(res)} · {len(res['items'])} ข้อ · {exam_status(res)}", key=f"shelf_{res['job_id']}", width="stretch"):
-                st.session_state.last_result = res
-                st.session_state.difficulty_level = int(res["difficulty_level"])
-                doing = (res.get("attempt") or {}).get("status") == "doing"
-                st.session_state.view = "exam" if doing else "result"
-                st.rerun()
-
-
-def _render_home_extras(show_sample: bool) -> None:
-    with st.container(key="home_extras"):
-        if show_sample and st.button("ทำชุดตัวอย่าง 15 ข้อ (ไม่ใช้โควตา AI)", key="open_sample", width="stretch"):
-            _open_exam(es.load_sample_exam())
-            st.rerun()
-        with st.popover("เปิดชุดข้อสอบที่บันทึกไว้", width="stretch"):
-            up = st.file_uploader("ไฟล์ .json ที่บันทึกจากเว็บนี้ หรือที่เพื่อนส่งมา", type=["json"], key="exam_file", max_upload_size=1)
-            if up is not None and st.button("เปิดชุดนี้", type="primary", key="open_file", width="stretch"):
-                try:
-                    res = es.load_exam(up.getvalue())
-                except es.ExamFileError as exc:
-                    st.error(str(exc))
-                else:
-                    _open_exam(res)
-                    st.rerun()
 
 
 _MAX_REPORTS_PER_SESSION = 30
@@ -2148,7 +1697,7 @@ def _render_optional_rating_bar(res: dict, label: str = "ให้คะแน�
         item_label = f"ข้อเดี่ยว • {ch}" + (f" ({sk})" if sk else "")
         stem_preview = re.sub(r"\s+", " ", str(q0.get("stem_latex") or "")).strip()[:120]
     else:
-        mode_title = MODE_LABELS.get(mode_val, (mode_val.upper(), ""))[0]
+        mode_title = hp.MODES[mode_val][1] if mode_val in hp.MODES else mode_val.upper()
         item_label = f"{mode_title} ({len(items)} ข้อ) • Level {diff_lv}" + (f" • {stamp_val}" if stamp_val else "")
         stem_preview = ""
 
