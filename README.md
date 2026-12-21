@@ -19,11 +19,11 @@
 | Area | Status |
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
-| Size | ~16,000 lines of Python (including tests) |
-| Tests | 266 `pytest` tests, run by GitHub Actions on every push — schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-first answer checks (LLM code is never executed for a seeded slot, SymPy equivalence, duplicate-value choices, fallback when a slot has no seed), batch logic audit (15 per call, split on broken JSON, fail-closed, auditor answer vs seed answer), structured failure records and the failure report, lessons from failed drafts (scope selection, cap, hash, candidates never edit the file), client rate limiter (12 RPM per provider + model + key, thread-safe, cancel), batch repair, audit pipelined with generation, the batch-size experiment flag, second-look audit when the blind audit disagrees with the seed, a stubborn slot no longer stops the whole exam, sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels), question diversity (seed number ranges, cross-run seed memory, sub-skill sampling), year weighting and source kinds, LLM call report; no test measures question quality |
+| Size | ~21,000 lines of Python (including tests) |
+| Tests | 323 `pytest` tests, run by GitHub Actions on every push — exam room (grading, deadline, save files, sample answers recomputed independently), end-to-end Streamlit flows with a fake generator, per-visitor quota, schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-first answer checks (LLM code is never executed for a seeded slot, SymPy equivalence, duplicate-value choices, fallback when a slot has no seed), batch logic audit (15 per call, split on broken JSON, fail-closed, auditor answer vs seed answer), structured failure records and the failure report, lessons from failed drafts (scope selection, cap, hash, candidates never edit the file), client rate limiter (12 RPM per provider + model + key, thread-safe, cancel), batch repair, audit pipelined with generation, the batch-size experiment flag, second-look audit when the blind audit disagrees with the seed, a stubborn slot no longer stops the whole exam, sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels), question diversity (seed number ranges, cross-run seed memory, sub-skill sampling), year weighting and source kinds, LLM call report; no test measures question quality |
 | Question quality | **Not measured yet.** The rating tools are ready (`eval/RUBRIC.md`, `eval-sheet`, `eval-report`), but no human ratings have been collected, so no figure exists for how many generated questions are correct, clear, or on-level |
 | Quality pilot | **Planned, not rated yet.** First step: 20 generated questions (+5 real past-exam questions mixed in blind) rated by the author alone ([ROADMAP.md](ROADMAP.md), Phase 1 step 0). Any figure from it will be labeled **"pilot, 1 rater, n=20, 95% CI"**: the CI is wide and one rater gives no Cohen's κ. The 120-item, 2–3-rater study remains the goal. Star ratings from the public Streamlit site are not used as quality evidence |
-| Demo | Streamlit Community Cloud (link above); needs your own LLM API key |
+| Demo | Streamlit Community Cloud (link above). A built-in 15-question sample exam works without any key; generating new questions needs your own LLM API key |
 | Topic-weighting evidence | **Weak.** Only 4 test years (2566–2569), hyperparameters tuned on those same years, and only a small Brier gain over a plain unweighted count. See the backtest section |
 | Data | Past-exam question text is **not committed** (copyright). `data/metadata/exam_metadata.jsonl` holds year / chapter / sub-skill labels only for the 892 parsed questions (150 A-Level/Saman + 742 older), plus 206 hand-labelled items in `data/metadata/extra/` (วิชาสามัญ 2561–2564 and O-NET ม.6 2563–2565), which is enough to re-run `python -m src.pipeline backtest --test-years 2566 2567 2568 2569` from a fresh clone |
 
@@ -106,7 +106,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 266 tests
+python -m pytest -q         # 323 tests
 python -m src.pipeline diversity-report   # offline repetition check, no API calls
 ```
 
@@ -122,6 +122,15 @@ Public Streamlit app hardening (2026-12-01):
 - **OS limits on the SymPy worker (2026-12-02, Linux/macOS):** 1 GB address space (`SYMPY_WORKER_MAX_MB`), 10 CPU-seconds per request (`SYMPY_WORKER_CPU_S`), no file writes, 64 open files, and code over 20,000 characters is rejected. These reduce the damage of an escape; they do not replace a container.
 - **The LLM logic audit now fails closed:** if the auditor cannot be reached, the item is not accepted. `AUDIT_FAIL_OPEN=1` restores the old behaviour.
 - **Seed-first answers (2026-12-18):** see "What SymPy-checked means" above.
+
+### Taking an Exam on the Web (since 2026-12-22, no LLM calls)
+
+- **Exam room (`exam_page.py`, logic in `src/exam_session.py`):** every MINI-TEST / MOCK-TEST can be taken in the browser with a 45 / 90-minute countdown (or untimed), one question at a time, with flags and a question grid. The server enforces the deadline and submits when time is up.
+- **Score report:** 3 points per MCQ and 5 per numeric question like the real paper, chapters sorted weakest first, worked solutions, "retry only what I missed", and a one-question practice button for the three weakest chapters (that button does use AI quota). The score is not a prediction of a real A-Level score: question quality and difficulty are still unmeasured.
+- **Sample exam (`data/sample_exam.json`):** 15 original questions from 15 chapters written by Claude, usable without an API key. A test recomputes every answer with separate code. No person has reviewed the wording yet.
+- **Save / open file:** an exam and its progress can be saved as `.json`, continued later, or sent to a friend who has no key. The file holds no API key or personal data. Opened files are treated as untrusted: everything is validated, links and images are refused, and the preview HTML is rebuilt from escaped text.
+- **Chapter choice:** QUESTION mode can be limited to one chapter, and "next question" stays in it.
+- **Limit:** exams live in the browser session. Refreshing or closing the tab loses them unless they were saved to a file.
 
 ### Recording Results
 
@@ -175,6 +184,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 
 | Date | Change |
 | :--- | :--- |
+| 2026-12-22 | Exam room with timer and score report, key-free sample exam, save/open exam file, chapter choice in QUESTION mode. Fixes: quota counter, activity text and 429 slow-down were shared by all visitors of the public app (now per API key); the previous question's answer stayed selected on the next one; items created in the same minute shared one star rating and report id; ratings and reports were stored without the model; a mini/mock test was lost after going home; adding a key could switch the selected model; retired Claude models replaced and the Claude request format updated (not tested with a real key); paid providers were shown as "free, unlimited"; times shown in UTC; `st.components.v1.html` (being removed from Streamlit) replaced by `st.iframe`, `streamlit>=1.62,<2` |
 | 2026-12-19 | Fix: second-look audit call when the blind audit disagrees with the seed answer (`AUDIT_DISPUTE`), auditor thinking budget 512 (`AUDIT_THINKING_BUDGET`), a slot that fails every retry no longer stops the exam (pool item or dropped + renumbered) |
 | 2026-12-18 | Plan B step 5: client rate limiter per (provider, model, key), default 12 RPM (`LLM_RPM`, 429/cooldown kept); batch repair of a chunk's failed items in one call with each item's failure category + reason (`BATCH_REPAIR`); audit of finished chunks runs while later chunks generate (`PIPELINE_AUDIT`); experiment flag `EXPERIMENT_GEN_BATCH=10` (off by default), runs record `gen_batch_size`; per-category counters `fail_<category>` |
 | 2026-12-18 | Plan B step 4: lessons from failed drafts (`config/generation_lessons.json`, person-maintained; ≤ 3 per slot, ≤ 2 global, narrow scope first; `lessons_hash` in run logs and failure records), `lesson-candidates` draft command (never edits the lessons file; fix-level rule; keep/retire check after ≥ 100 items), decision log `docs/DECISIONS.md` |
@@ -214,8 +224,8 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 | ด้าน | สถานะ |
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
-| ขนาด | ~16,000 บรรทัด (รวมเทสต์) |
-| เทสต์ | 266 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, การตรวจแบบ seed-first (ข้อที่มี seed ไม่รันโค้ด LLM, เทียบด้วย SymPy equivalence, ตัวเลือกค่าซ้ำ, fallback เมื่อไม่มี seed), audit แบบ batch (15 ข้อต่อ call, แบ่งครึ่งเมื่อ JSON พัง, fail-closed, เทียบคำตอบของ auditor กับ seed), บันทึกความล้มเหลวแบบมีโครงสร้างและ failure-report, บทเรียนจากข้อที่ตก (เลือกตาม scope, จำกัดจำนวน, hash, lesson-candidates ไม่แก้ไฟล์จริง), rate limiter ฝั่ง client (12 RPM ต่อ provider + รุ่น + key, ปลอดภัยเมื่อหลาย thread, ยกเลิกได้), repair แบบ batch, audit ไปพร้อมกับการเจน, flag ทดลองขนาด batch, การตรวจรอบสองเมื่อ auditor ไม่ตรงกับ seed, ข้อที่ตกซ้ำไม่ทำให้ทั้งชุดพัง, การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ, ความหลากหลายของโจทย์, น้ำหนักตามปีและชนิดแหล่งข้อสอบ, รายงานจำนวนเรียก LLM) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
+| ขนาด | ~21,000 บรรทัด (รวมเทสต์) |
+| เทสต์ | 323 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (ห้องสอบบนเว็บ (ตรวจคะแนน หมดเวลา ไฟล์บันทึก คำนวณเฉลยชุดตัวอย่างซ้ำแยกต่างหาก), ทดสอบแอป Streamlit ทั้งเส้นทางด้วยตัวสร้างโจทย์จำลอง, โควตาแยกรายผู้ใช้, schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, การตรวจแบบ seed-first (ข้อที่มี seed ไม่รันโค้ด LLM, เทียบด้วย SymPy equivalence, ตัวเลือกค่าซ้ำ, fallback เมื่อไม่มี seed), audit แบบ batch (15 ข้อต่อ call, แบ่งครึ่งเมื่อ JSON พัง, fail-closed, เทียบคำตอบของ auditor กับ seed), บันทึกความล้มเหลวแบบมีโครงสร้างและ failure-report, บทเรียนจากข้อที่ตก (เลือกตาม scope, จำกัดจำนวน, hash, lesson-candidates ไม่แก้ไฟล์จริง), rate limiter ฝั่ง client (12 RPM ต่อ provider + รุ่น + key, ปลอดภัยเมื่อหลาย thread, ยกเลิกได้), repair แบบ batch, audit ไปพร้อมกับการเจน, flag ทดลองขนาด batch, การตรวจรอบสองเมื่อ auditor ไม่ตรงกับ seed, ข้อที่ตกซ้ำไม่ทำให้ทั้งชุดพัง, การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ, ความหลากหลายของโจทย์, น้ำหนักตามปีและชนิดแหล่งข้อสอบ, รายงานจำนวนเรียก LLM) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
 | คุณภาพโจทย์ | **ยังไม่เคยวัด** เครื่องมือให้คะแนนพร้อมแล้ว (`eval/RUBRIC.md`) แต่ยังไม่มีคนตรวจ จึงยังไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % |
 | Pilot คุณภาพ | **วางแผนแล้ว ยังไม่ได้ให้คะแนน** ขั้นแรก: โจทย์ AI 20 ข้อ (+ข้อสอบจริง 5 ข้อผสมแบบ blind) ผู้จัดทำตรวจคนเดียว ([ROADMAP.md](ROADMAP.md)) ตัวเลขที่ได้ต้องติดป้าย **"pilot, 1 rater, n=20, 95% CI"** เสมอ เพราะช่วงความเชื่อมั่นกว้างและคนเดียวคำนวณ κ ไม่ได้ เป้าหมายจริงยังเป็นชุด 120 ข้อ ผู้ประเมิน 2–3 คน ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะไม่นับเป็นหลักฐานคุณภาพ |
 | หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และชนะการ "นับความถี่ตรงๆ" แค่นิดเดียว |
@@ -274,7 +284,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 python -m pip install -r requirements.txt
 cp .env.example .env
 python -m src.server        # หรือ run_dashboard.bat
-python -m pytest -q         # 266 tests
+python -m pytest -q         # 323 tests
 python -m src.pipeline diversity-report   # วัดความซ้ำของโจทย์แบบไม่ใช้ API
 ```
 
@@ -287,6 +297,15 @@ python -m src.pipeline diversity-report   # วัดความซ้ำขอ
 3. **วัดว่าด่านตรวจแต่ละด่านช่วยได้แค่ไหน:** แก้ audit ให้ fail-closed แล้ววัดว่าแต่ละด่านจับข้อผิดได้กี่ % และทิ้งข้อดีผิดไปกี่ %
 4. **ทำให้ตัวเลขผังบทซื่อตรง:** baseline ที่แข็งขึ้น แยกการจูนออกจากการทดสอบ รายงานส่วนที่ดีกว่าการสุ่มพร้อม CI ตรวจป้ายทักษะที่ LLM ติด และ commit เฉพาะ metadata ให้รัน backtest ได้จาก clone เปล่า
 5. **เทียบความยากกับนักเรียนจริง** แล้วค่อยเก็บกวาด (เหลือ UI เดียว, Docker sandbox)
+
+### ทำข้อสอบบนเว็บ (ตั้งแต่ 2026-12-22 ไม่เรียก LLM)
+
+- **ห้องสอบ (`exam_page.py`, ส่วนคำนวณอยู่ใน `src/exam_session.py`):** ทำ MINI-TEST / MOCK-TEST บนเว็บได้ จับเวลา 45 / 90 นาทีหรือไม่จับเวลา ทีละข้อ ปักธงได้ มีตารางข้อ เซิร์ฟเวอร์เป็นคนคุมเวลาและส่งคำตอบให้เมื่อหมดเวลา
+- **ผลคะแนน:** ปรนัยข้อละ 3 เติมคำตอบข้อละ 5 เหมือนข้อสอบจริง เรียงบทที่อ่อนก่อน ดูวิธีทำได้ ทำซ้ำเฉพาะข้อที่พลาดได้ และมีปุ่มฝึกบทที่อ่อนสุด 3 บท (ปุ่มนี้ใช้โควตา AI) คะแนนนี้ไม่ใช่คำทำนายคะแนน A-Level จริง เพราะยังไม่เคยวัดคุณภาพและความยากของโจทย์
+- **ชุดตัวอย่าง (`data/sample_exam.json`):** 15 ข้อจาก 15 บท Claude แต่งใหม่ ทำได้โดยไม่ต้องมี API Key มีเทสต์คำนวณเฉลยทุกข้อซ้ำด้วยโค้ดแยก แต่ยังไม่มีคนตรวจภาษาโจทย์
+- **บันทึก / เปิดไฟล์:** เก็บชุดข้อสอบพร้อมคำตอบเป็น `.json` ไว้ทำต่อ หรือส่งให้เพื่อนที่ไม่มีคีย์ ในไฟล์ไม่มี API Key หรือข้อมูลส่วนตัว ไฟล์ที่เปิดถือว่าไว้ใจไม่ได้ จึงตรวจทุกช่อง ไม่รับลิงก์และรูป และสร้างหน้าตัวอย่างใหม่จากข้อความที่ escape แล้ว
+- **เลือกบท:** โหมด QUESTION เลือกบทที่จะฝึกได้ และข้อถัดไปจะอยู่ในบทเดิม
+- **ข้อจำกัด:** ชุดข้อสอบอยู่ในแท็บเท่านั้น รีเฟรชหรือปิดแท็บแล้วหาย ถ้าไม่ได้บันทึกเป็นไฟล์
 
 ### การบันทึกผล
 
@@ -321,6 +340,7 @@ python -m src.pipeline diversity-report   # วัดความซ้ำขอ
 
 | วันที่ | เปลี่ยนอะไร |
 | :--- | :--- |
+| 2026-12-22 | ห้องสอบบนเว็บพร้อมจับเวลาและผลคะแนน, ชุดตัวอย่างไม่ต้องใช้คีย์, บันทึก/เปิดไฟล์ชุดข้อสอบ, เลือกบทในโหมด QUESTION แก้บั๊ก: ตัวนับโควตา ข้อความสถานะ และการหน่วงหลัง 429 ใช้ร่วมกันทุกคนบนแอปสาธารณะ (ตอนนี้แยกตาม API Key), คำตอบข้อก่อนค้างในข้อใหม่, ข้อที่สร้างในนาทีเดียวกันใช้ดาวและรหัสรายงานร่วมกัน, ดาวและรายงานไม่บันทึกชื่อโมเดล, ชุด mini/mock หายเมื่อกลับหน้าหลัก, เพิ่มคีย์แล้วโมเดลที่เลือกเปลี่ยนเอง, เปลี่ยนรุ่น Claude ที่เลิกให้บริการและแก้รูปแบบคำขอ (ยังไม่ได้ทดสอบกับคีย์จริง), ผู้ให้บริการแบบเสียเงินแสดงว่า "ฟรีไม่จำกัด", เวลาแสดงเป็น UTC, เปลี่ยน `st.components.v1.html` ที่ Streamlit กำลังถอดออกเป็น `st.iframe` และตั้ง `streamlit>=1.62,<2` |
 | 2026-12-19 | แก้: ตรวจรอบสองเมื่อ audit ไม่ตรงกับคำตอบ seed (`AUDIT_DISPUTE`), ให้ auditor คิดได้ 512 token (`AUDIT_THINKING_BUDGET`), ข้อที่ตกทุกรอบไม่ทำให้ทั้งชุดหยุด (ใช้ข้อจากคลังหรือตัดออกแล้วเรียงเลขใหม่) |
 | 2026-12-18 | แผน B ขั้น 5: rate limiter ฝั่ง client แยกตาม (provider, รุ่น, key) ค่าเริ่มต้น 12 RPM (`LLM_RPM` และยังมี 429/cooldown เดิม), repair แบบ batch รวมข้อที่ตกในชุดย่อยเป็น call เดียวพร้อม category + เหตุผล (`BATCH_REPAIR`), audit ชุดที่เสร็จแล้วไปพร้อมกับการเจนชุดถัดไป (`PIPELINE_AUDIT`), flag ทดลอง `EXPERIMENT_GEN_BATCH=10` (ปิดเป็นค่าเริ่มต้น) และ run log บันทึก `gen_batch_size`, ตัวนับแยก category `fail_<category>` |
 | 2026-12-18 | แผน B ขั้น 4: บทเรียนจากข้อที่ตก (`config/generation_lessons.json` คนดูแล, ไม่เกิน 3 ข้อต่อข้อ global ไม่เกิน 2, scope แคบก่อน, `lessons_hash` ใน run log และ failure record), คำสั่ง `lesson-candidates` เขียนไฟล์ร่าง (ไม่แก้ไฟล์ lessons, กติกาเลือกระดับการแก้, เช็ก keep/retire หลัง ≥ 100 ข้อ), decision log `docs/DECISIONS.md` |
