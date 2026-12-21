@@ -59,7 +59,7 @@ def _click(at, label: str):
 
 def _start_question(at):
     at.button(key="pill_question").click().run()
-    return _click(at, "เริ่มสร้างข้อสอบ")
+    return _click(at, "สร้างข้อสอบระดับ")
 
 
 def test_next_question_starts_blank_and_unrated(calls):
@@ -84,7 +84,7 @@ def test_chapter_choice_is_used_and_kept_for_the_next_question(calls):
     at = _app(KEY)
     at.button(key="pill_question").click().run()
     at.selectbox(key="chapter_choice").set_value("matrices").run()
-    _click(at, "เริ่มสร้างข้อสอบ")
+    _click(at, "สร้างข้อสอบระดับ")
     at.button(key="next_question").click().run()
     assert [s[0].chapter_id for s in calls["slots"]] == ["matrices", "matrices"]
 
@@ -110,7 +110,7 @@ def test_adding_a_key_does_not_switch_the_model(calls):
 def test_mini_test_survives_a_trip_home_and_another_question(calls):
     at = _app(KEY)
     at.button(key="pill_mini").click().run()
-    _click(at, "เริ่มสร้างข้อสอบ")
+    _click(at, "สร้างข้อสอบระดับ")
     assert any("PDF ไม่สำเร็จ" in w.value for w in at.warning)  # no browser: the exam still opens
     at.button(key="exam_start").click().run()
     at.radio[0].set_value(2).run()
@@ -178,3 +178,60 @@ def test_claude_request_fits_current_models():
     assert llm_router.anthropic_text(body) == '{"a": 1}'
     with pytest.raises(RuntimeError, match="refusal"):
         llm_router.anthropic_text({"content": [], "stop_reason": "refusal"})
+
+
+# ------------------------------------------------------------------ home page
+def test_pill_opens_in_place_and_keeps_the_level(calls):
+    at = _app(KEY)
+    assert not [b for b in at.button if (b.key or "").startswith("start_")]
+    at.button(key="pill_mock").click().run()
+    assert at.session_state["view"] == "home"
+    at.segmented_control(key="level_pick").set_value(3).run()
+    assert at.button(key="start_mock_test").label == "สร้างข้อสอบระดับ 3"
+    at.button(key="pill_mini").click().run()  # another pill: the first one closes, the level stays
+    assert [b.label for b in at.button if (b.key or "").startswith("start_")] == ["สร้างข้อสอบระดับ 3"]
+    at.button(key="start_mini_test").click().run()
+    assert not at.exception
+    assert at.session_state["last_result"]["difficulty_level"] == 3 and len(calls["slots"][0]) == 15
+
+
+def test_failed_generation_from_home_returns_to_the_open_pill(calls):
+    at = _app(KEY)
+    calls["fail"] = True
+    at = _start_question(at)
+    assert at.error and not at.exception
+    at.button(key="gen_back_after_error").click().run()
+    assert at.button(key="start_question")
+
+
+def test_start_without_a_key_asks_for_one(calls):
+    at = _app()
+    at.button(key="pill_mock").click().run()
+    at.button(key="start_mock_test").click().run()
+    assert at.text_input(key="input_key_gemini")
+    assert calls["slots"] == []
+
+
+def test_warm_up_gives_feedback_and_moves_on(calls):
+    at = _app()
+    at.button(key="warm_1").click().run()
+    assert any("ยังไม่ถูก" in m.value for m in at.markdown)
+    at.button(key="warm_2").click().run()
+    assert any("ถูกต้อง g(3) = 13" in m.value for m in at.markdown)
+    at.button(key="warm_next").click().run()
+    assert any("ฝนวงที่คิดว่าถูก" in m.value for m in at.markdown)
+    assert calls["slots"] == [] and not at.exception
+
+
+def test_home_data_matches_its_sources():
+    import home_page as hp
+
+    for q in hp.warm_up_items():  # the short reason must end at the answer in sample_exam.json
+        assert q["question_format"] == "mcq_5" and len(q["choices_latex"]) == 5
+        assert q["why"].endswith(q["choices_latex"][int(q["answer"]) - 1].strip("$"))
+    fc = hp.top_forecast()
+    assert (fc["name"], fc["count"]) == ("แคลคูลัสเบื้องต้น", 3)
+    assert fc["years"] == [(2565, 3), (2566, 2), (2567, 3), (2568, 3), (2569, 4)]
+    for pool in (hp.GREETINGS, hp.CHALLENGE_GREETINGS):
+        assert len(pool) == 21 and all(bool(th) == (lang != "TH") for lang, _text, th in pool)
+    assert hp.progress_pill("mini_test", 2, 4, "x").count('class="f"') == 4
