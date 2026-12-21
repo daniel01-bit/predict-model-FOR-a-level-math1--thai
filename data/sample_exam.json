@@ -1,0 +1,276 @@
+{
+ "format": "alevel61-exam",
+ "version": 1,
+ "mode": "mini_test",
+ "difficulty_level": 1,
+ "stamp": "sample",
+ "items": [
+  {
+   "slot_number": 1,
+   "chapter_id": "sets",
+   "sub_skill_id": "cardinality_word_problem",
+   "question_format": "mcq_5",
+   "stem_latex": "สำรวจนักเรียน $100$ คน พบว่าชอบฟุตบอล $45$ คน ชอบบาสเกตบอล $38$ คน ชอบแบดมินตัน $35$ คน ชอบทั้งฟุตบอลและบาสเกตบอล $15$ คน ชอบทั้งฟุตบอลและแบดมินตัน $12$ คน ชอบทั้งบาสเกตบอลและแบดมินตัน $10$ คน และชอบทั้งสามกีฬา $5$ คน มีนักเรียนกี่คนที่ไม่ชอบกีฬาใดเลยในสามชนิดนี้",
+   "choices_latex": [
+    "$9$",
+    "$12$",
+    "$14$",
+    "$17$",
+    "$19$"
+   ],
+   "answer": "3",
+   "solution_steps_th": "จำนวนคนที่ชอบอย่างน้อยหนึ่งกีฬา $= 45+38+35-15-12-10+5 = 86$ คน ดังนั้นไม่ชอบเลย $= 100-86 = 14$ คน",
+   "key_trap": "ลืมบวกกลับคนที่ชอบทั้งสามกีฬา จะได้ $19$",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "14"
+  },
+  {
+   "slot_number": 2,
+   "chapter_id": "logic",
+   "sub_skill_id": "truth_table_equivalence",
+   "question_format": "mcq_5",
+   "stem_latex": "กำหนดให้ประพจน์ $(p \\land q) \\rightarrow (r \\lor s)$ มีค่าความจริงเป็นเท็จ ประพจน์ในข้อใดมีค่าความจริงเป็นจริง",
+   "choices_latex": [
+    "$p \\rightarrow r$",
+    "$(q \\land s) \\lor r$",
+    "$\\neg p \\lor (q \\rightarrow s)$",
+    "$(r \\lor s) \\leftrightarrow (p \\land q)$",
+    "$(p \\rightarrow r) \\leftrightarrow (q \\land s)$"
+   ],
+   "answer": "5",
+   "solution_steps_th": "เงื่อนไขเป็นเท็จเมื่อ $p \\land q$ เป็นจริงและ $r \\lor s$ เป็นเท็จ จึงได้ $p, q$ เป็นจริง และ $r, s$ เป็นเท็จ ข้อ 5: $p \\rightarrow r$ เป็นเท็จ และ $q \\land s$ เป็นเท็จ ดังนั้น เท็จ $\\leftrightarrow$ เท็จ เป็นจริง ส่วนข้ออื่นเป็นเท็จทั้งหมด",
+   "key_trap": "ประพจน์ $\\leftrightarrow$ เป็นจริงเมื่อสองฝั่งมีค่าความจริงเหมือนกัน แม้จะเป็นเท็จทั้งคู่",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": ""
+  },
+  {
+   "slot_number": 3,
+   "chapter_id": "real_numbers",
+   "sub_skill_id": "absolute_value_equations_inequalities",
+   "question_format": "mcq_5",
+   "stem_latex": "ผลบวกของจำนวนเต็ม $x$ ทั้งหมดที่สอดคล้องกับ $|2x-3| \\leq 7$ และ $x^2-x-6 > 0$ เท่ากับเท่าใด",
+   "choices_latex": [
+    "$5$",
+    "$7$",
+    "$9$",
+    "$10$",
+    "$12$"
+   ],
+   "answer": "3",
+   "solution_steps_th": "จาก $|2x-3| \\leq 7$ ได้ $-2 \\leq x \\leq 5$ และจาก $(x-3)(x+2) > 0$ ได้ $x < -2$ หรือ $x > 3$ ดังนั้น $3 < x \\leq 5$ จำนวนเต็มคือ $4, 5$ ผลบวกเท่ากับ $9$",
+   "key_trap": "นับ $x=-2$ และ $x=3$ รวมด้วย ทั้งที่อสมการที่สองไม่มีเครื่องหมายเท่ากับ จะได้ $10$",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "9"
+  },
+  {
+   "slot_number": 4,
+   "chapter_id": "functions",
+   "sub_skill_id": "composite_inverse_function",
+   "question_format": "mcq_5",
+   "stem_latex": "กำหนดให้ $f(x)=2x+1$ และ $(g \\circ f)(x)=4x^2+4x+5$ สำหรับทุกจำนวนจริง $x$ ค่าของ $g(3)+f^{-1}(7)$ เท่ากับเท่าใด",
+   "choices_latex": [
+    "$13$",
+    "$16$",
+    "$19$",
+    "$53$",
+    "$56$"
+   ],
+   "answer": "2",
+   "solution_steps_th": "เนื่องจาก $4x^2+4x+5=(2x+1)^2+4$ จึงได้ $g(u)=u^2+4$ และ $g(3)=13$ จาก $2x+1=7$ ได้ $f^{-1}(7)=3$ ดังนั้นผลบวกเท่ากับ $13+3=16$",
+   "key_trap": "แทน $x=3$ ใน $(g \\circ f)(x)$ โดยตรง จะได้ $53$ ซึ่งเป็น $g(f(3))$ ไม่ใช่ $g(3)$",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "16"
+  },
+  {
+   "slot_number": 5,
+   "chapter_id": "expo_log",
+   "sub_skill_id": "log_equations_inequalities",
+   "question_format": "mcq_5",
+   "stem_latex": "ให้ $a$ เป็นผลบวกของคำตอบทั้งหมดของสมการ $4^x-10 \\cdot 2^x+16=0$ และ $b$ เป็นคำตอบของสมการ $\\log_2(x-1)+\\log_2(x+1)=3$ ค่าของ $a+b$ เท่ากับเท่าใด",
+   "choices_latex": [
+    "$4$",
+    "$7$",
+    "$10$",
+    "$13$",
+    "$19$"
+   ],
+   "answer": "2",
+   "solution_steps_th": "ให้ $u=2^x$ จะได้ $(u-2)(u-8)=0$ ดังนั้น $x=1$ หรือ $x=3$ และ $a=4$ สมการลอการิทึมให้ $x^2-1=8$ ได้ $x=\\pm 3$ แต่ต้องมี $x>1$ จึงได้ $b=3$ ดังนั้น $a+b=7$",
+   "key_trap": "ใช้ $u=2, 8$ เป็นคำตอบของ $x$ โดยไม่แปลงกลับ จะได้ $10+3=13$",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "7"
+  },
+  {
+   "slot_number": 6,
+   "chapter_id": "trigonometry",
+   "sub_skill_id": "trig_identities_equations",
+   "question_format": "mcq_5",
+   "stem_latex": "ถ้า $\\sin\\theta=\\frac{3}{5}$ และ $\\frac{\\pi}{2}<\\theta<\\pi$ แล้ว $\\sin 2\\theta+\\cos 2\\theta$ เท่ากับเท่าใด",
+   "choices_latex": [
+    "$-\\frac{17}{25}$",
+    "$-\\frac{7}{25}$",
+    "$\\frac{7}{25}$",
+    "$\\frac{17}{25}$",
+    "$\\frac{31}{25}$"
+   ],
+   "answer": "1",
+   "solution_steps_th": "ในควอดรันต์ที่ 2 ได้ $\\cos\\theta=-\\frac{4}{5}$ ดังนั้น $\\sin 2\\theta=2\\cdot\\frac{3}{5}\\cdot\\left(-\\frac{4}{5}\\right)=-\\frac{24}{25}$ และ $\\cos 2\\theta=1-2\\cdot\\frac{9}{25}=\\frac{7}{25}$ ผลบวกเท่ากับ $-\\frac{17}{25}$",
+   "key_trap": "ลืมว่า $\\cos\\theta$ ติดลบในควอดรันต์ที่ 2 จะได้ $\\frac{31}{25}$",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "-17/25"
+  },
+  {
+   "slot_number": 7,
+   "chapter_id": "complex_numbers",
+   "sub_skill_id": "polar_form_demoivre_roots",
+   "question_format": "mcq_5",
+   "stem_latex": "กำหนดให้ $i^2=-1$ ค่าของ $\\dfrac{(1+\\sqrt{3}\\,i)^6}{(1-i)^4}$ เท่ากับเท่าใด",
+   "choices_latex": [
+    "$-64$",
+    "$-16$",
+    "$4$",
+    "$16$",
+    "$64$"
+   ],
+   "answer": "2",
+   "solution_steps_th": "$1+\\sqrt{3}\\,i=2(\\cos 60^\\circ+i\\sin 60^\\circ)$ ยกกำลัง 6 ได้ $64(\\cos 360^\\circ+i\\sin 360^\\circ)=64$ และ $(1-i)^2=-2i$ ดังนั้น $(1-i)^4=-4$ ผลหารเท่ากับ $-16$",
+   "key_trap": "คิดว่า $(1-i)^4=4$ โดยดูแค่ขนาด จะได้ $16$",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "-16"
+  },
+  {
+   "slot_number": 8,
+   "chapter_id": "matrices",
+   "sub_skill_id": "determinant_inverse_adjoint",
+   "question_format": "mcq_5",
+   "stem_latex": "กำหนดให้ $A=\\begin{bmatrix}2&1\\\\3&4\\end{bmatrix}$ และ $B$ เป็นเมทริกซ์มิติ $2\\times 2$ ซึ่ง $AB=\\begin{bmatrix}1&2\\\\3&11\\end{bmatrix}$ ค่าของ $\\det(2AB^{-1})$ เท่ากับเท่าใด",
+   "choices_latex": [
+    "$2$",
+    "$4$",
+    "$5$",
+    "$10$",
+    "$20$"
+   ],
+   "answer": "5",
+   "solution_steps_th": "$\\det A=5$ และ $\\det(AB)=11-6=5$ ดังนั้น $\\det B=1$ จะได้ $\\det(2AB^{-1})=2^2\\cdot\\frac{\\det A}{\\det B}=4\\cdot 5=20$",
+   "key_trap": "ดึงสเกลาร์ออกจากดีเทอร์มิแนนต์เป็น $2$ แทนที่จะเป็น $2^2$ จะได้ $10$",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "20"
+  },
+  {
+   "slot_number": 9,
+   "chapter_id": "sequences_series",
+   "sub_skill_id": "arithmetic_geometric_sequences",
+   "question_format": "mcq_5",
+   "stem_latex": "ลำดับเลขคณิตลำดับหนึ่งมีพจน์ที่ $3$ เท่ากับ $11$ และพจน์ที่ $8$ เท่ากับ $31$ ผลบวก $20$ พจน์แรกของลำดับนี้เท่ากับเท่าใด",
+   "choices_latex": [
+    "$740$",
+    "$780$",
+    "$800$",
+    "$820$",
+    "$860$"
+   ],
+   "answer": "4",
+   "solution_steps_th": "ผลต่างร่วม $d=\\frac{31-11}{5}=4$ และ $a_1=11-2(4)=3$ ดังนั้น $S_{20}=\\frac{20}{2}\\left(2(3)+19(4)\\right)=10(82)=820$",
+   "key_trap": "ใช้ $20d$ แทน $19d$ ในสูตรผลบวก จะได้ $860$",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "820"
+  },
+  {
+   "slot_number": 10,
+   "chapter_id": "analytic_geometry",
+   "sub_skill_id": "circle_equations",
+   "question_format": "mcq_5",
+   "stem_latex": "เส้นตรง $3x+4y-8=0$ ตัดวงกลม $x^2+y^2-6x+8y=0$ ที่จุด $P$ และ $Q$ ความยาวของส่วนของเส้นตรง $PQ$ เท่ากับกี่หน่วย",
+   "choices_latex": [
+    "$3$",
+    "$4$",
+    "$6$",
+    "$8$",
+    "$10$"
+   ],
+   "answer": "4",
+   "solution_steps_th": "วงกลมมีจุดศูนย์กลาง $(3,-4)$ รัศมี $5$ ระยะจากจุดศูนย์กลางถึงเส้นตรงเท่ากับ $\\frac{|9-16-8|}{5}=3$ ครึ่งคอร์ดยาว $\\sqrt{25-9}=4$ ดังนั้น $PQ=8$",
+   "key_trap": "ลืมคูณสองจากครึ่งคอร์ด จะได้ $4$",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "8"
+  },
+  {
+   "slot_number": 11,
+   "chapter_id": "vectors_3d",
+   "sub_skill_id": "cross_product_area_volume",
+   "question_format": "mcq_5",
+   "stem_latex": "กำหนดให้ $\\vec{u}=\\vec{i}+2\\vec{j}+2\\vec{k}$ และ $\\vec{v}=2\\vec{i}-\\vec{j}+2\\vec{k}$ พื้นที่ของรูปสามเหลี่ยมที่มี $\\vec{u}$ และ $\\vec{v}$ เป็นด้านสองด้านเท่ากับกี่ตารางหน่วย",
+   "choices_latex": [
+    "$2$",
+    "$\\frac{\\sqrt{65}}{4}$",
+    "$\\frac{\\sqrt{65}}{2}$",
+    "$\\frac{9}{2}$",
+    "$\\sqrt{65}$"
+   ],
+   "answer": "3",
+   "solution_steps_th": "$|\\vec{u}|=|\\vec{v}|=3$ และ $\\vec{u}\\cdot\\vec{v}=2-2+4=4$ ดังนั้น $|\\vec{u}\\times\\vec{v}|=\\sqrt{9\\cdot 9-4^2}=\\sqrt{65}$ พื้นที่สามเหลี่ยมเท่ากับ $\\frac{\\sqrt{65}}{2}$",
+   "key_trap": "$\\sqrt{65}$ คือพื้นที่ของสี่เหลี่ยมด้านขนาน ต้องหารสองสำหรับสามเหลี่ยม",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "sqrt(65)/2"
+  },
+  {
+   "slot_number": 12,
+   "chapter_id": "statistics",
+   "sub_skill_id": "dispersion_sd_variance_iqr",
+   "question_format": "mcq_5",
+   "stem_latex": "ข้อมูลประชากร $10$ จำนวนมีค่าเฉลี่ยเลขคณิต $20$ และความแปรปรวน $9$ ภายหลังพบว่าอ่านข้อมูลผิดไปหนึ่งจำนวน คืออ่าน $25$ เป็น $15$ ความแปรปรวนที่ถูกต้องของข้อมูลชุดนี้เท่ากับเท่าใด",
+   "choices_latex": [
+    "$8$",
+    "$9$",
+    "$10$",
+    "$13$",
+    "$49$"
+   ],
+   "answer": "1",
+   "solution_steps_th": "$\\sum x=200$ แก้เป็น $200-15+25=210$ จึงได้ $\\mu=21$ และ $\\sum x^2=10(9+20^2)=4090$ แก้เป็น $4090-225+625=4490$ ดังนั้น $\\sigma^2=449-21^2=8$",
+   "key_trap": "แก้ $\\sum x^2$ แล้วแต่ยังใช้ค่าเฉลี่ยเดิม $20$ จะได้ $49$",
+   "difficulty_stars": 4,
+   "sympy_computed_answer": "8"
+  },
+  {
+   "slot_number": 13,
+   "chapter_id": "counting",
+   "sub_skill_id": "fundamental_counting_principle",
+   "question_format": "numeric",
+   "stem_latex": "นำเลขโดด $0, 1, 2, 3, 4, 5$ มาสร้างจำนวนคู่สี่หลักโดยแต่ละหลักใช้เลขโดดไม่ซ้ำกัน สร้างได้ทั้งหมดกี่จำนวน",
+   "choices_latex": [],
+   "answer": "156",
+   "solution_steps_th": "หลักหน่วยเป็น $0$: ได้ $5\\cdot 4\\cdot 3=60$ จำนวน หลักหน่วยเป็น $2$ หรือ $4$: หลักพันเลือกได้ $4$ แบบ (ห้ามเป็น $0$) หลักที่เหลือเลือกได้ $4\\cdot 3$ แบบ รวม $2\\cdot 4\\cdot 4\\cdot 3=96$ จำนวน ทั้งหมด $60+96=156$",
+   "key_trap": "ไม่แยกกรณีหลักหน่วยเป็น $0$ ทำให้นับจำนวนที่ขึ้นต้นด้วย $0$ รวมไปด้วย",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "156"
+  },
+  {
+   "slot_number": 14,
+   "chapter_id": "probability",
+   "sub_skill_id": "classical_probability_sample_space",
+   "question_format": "numeric",
+   "stem_latex": "กล่องใบหนึ่งมีลูกบอลสีแดง $5$ ลูก สีน้ำเงิน $4$ ลูก และสีเขียว $3$ ลูก สุ่มหยิบพร้อมกัน $3$ ลูก ถ้าความน่าจะเป็นที่ได้สีแดงอย่างน้อย $2$ ลูกเท่ากับ $\\frac{a}{b}$ ซึ่งเป็นเศษส่วนอย่างต่ำ ค่าของ $a+b$ เท่ากับเท่าใด",
+   "choices_latex": [],
+   "answer": "15",
+   "solution_steps_th": "จำนวนวิธีทั้งหมด $\\binom{12}{3}=220$ ได้แดง 2 ลูก $\\binom{5}{2}\\cdot 7=70$ วิธี ได้แดง 3 ลูก $\\binom{5}{3}=10$ วิธี ความน่าจะเป็นเท่ากับ $\\frac{80}{220}=\\frac{4}{11}$ ดังนั้น $a+b=15$",
+   "key_trap": "คำว่าอย่างน้อย 2 ลูกต้องรวมกรณีได้สีแดงครบ 3 ลูกด้วย",
+   "difficulty_stars": 3,
+   "sympy_computed_answer": "15"
+  },
+  {
+   "slot_number": 15,
+   "chapter_id": "calculus",
+   "sub_skill_id": "integration_area_under_curve",
+   "question_format": "numeric",
+   "stem_latex": "ให้ $A$ เป็นพื้นที่ของบริเวณที่ปิดล้อมด้วยเส้นโค้ง $y=x^2-4x+3$ กับแกน $X$ ตั้งแต่ $x=0$ ถึง $x=3$ ค่าของ $3A$ เท่ากับเท่าใด",
+   "choices_latex": [],
+   "answer": "8",
+   "solution_steps_th": "เส้นโค้งตัดแกน $X$ ที่ $x=1$ และ $x=3$ พื้นที่ช่วง $[0,1]$ เท่ากับ $\\frac{4}{3}$ และช่วง $[1,3]$ อยู่ใต้แกน มีพื้นที่ $\\left|-\\frac{4}{3}\\right|=\\frac{4}{3}$ ดังนั้น $A=\\frac{8}{3}$ และ $3A=8$",
+   "key_trap": "อินทิเกรตรวดเดียวจาก $0$ ถึง $3$ โดยไม่แยกส่วนใต้แกน จะได้ $0$",
+   "difficulty_stars": 4,
+   "sympy_computed_answer": "8"
+  }
+ ]
+}

@@ -143,7 +143,7 @@ def _tab_runs(runs: pd.DataFrame, items: pd.DataFrame) -> None:
             st.bar_chart(runs.groupby(g)[metric].mean())
 
     st.markdown("**ทุกรอบ**")
-    st.dataframe(runs, use_container_width=True, hide_index=True)
+    st.dataframe(runs, width="stretch", hide_index=True)
 
     if not items.empty:
         st.markdown("**รายข้อ**")
@@ -157,7 +157,7 @@ def _tab_runs(runs: pd.DataFrame, items: pd.DataFrame) -> None:
             m = st.selectbox("ค่าเฉลี่ยของ", item_metrics, key="dash_item_metric")
             st.bar_chart(items.groupby(items[groups[0]].astype(str))[m].mean())
         with st.expander("ตารางรายข้อ"):
-            st.dataframe(items, use_container_width=True, hide_index=True)
+            st.dataframe(items, width="stretch", hide_index=True)
 
     _seed_coverage_section(items)
 
@@ -175,7 +175,7 @@ def _seed_coverage_section(items: pd.DataFrame) -> None:
         )
         cov = cov.merge(rate, left_on="sub_skill_id", right_index=True, how="left")
     with st.expander(f"ความครอบคลุม seed ต่อหัวข้อย่อย ({int((cov['n_archetypes'] > 0).sum())}/{len(cov)} หัวข้อย่อยมี seed)"):
-        st.dataframe(cov, use_container_width=True, hide_index=True)
+        st.dataframe(cov, width="stretch", hide_index=True)
 
 
 def _tab_quality(quality: dict | None) -> None:
@@ -206,20 +206,20 @@ def _tab_quality(quality: dict | None) -> None:
 
     st.caption(f"ผู้ประเมิน: {', '.join(quality.get('raters', []))} · คะแนนทั้งหมด {quality.get('n_ratings', 0)} รายการ")
     st.markdown("**AI สร้าง เทียบ ข้อสอบจริง**")
-    st.dataframe(_table_from_mapping(quality.get("by_source")), use_container_width=True)
+    st.dataframe(_table_from_mapping(quality.get("by_source")), width="stretch")
     if quality.get("agreement"):
         st.markdown("**ความเห็นตรงกันของผู้ประเมิน (Cohen's κ)**")
-        st.dataframe(_table_from_mapping(quality["agreement"]), use_container_width=True)
+        st.dataframe(_table_from_mapping(quality["agreement"]), width="stretch")
     by_ch = quality.get("by_chapter") or {}
     if by_ch:
         st.markdown("**แยกตามบท (เฉพาะที่ AI สร้าง)**")
         df = _table_from_mapping(by_ch)
         if "answer_correct.rate" in df:
             st.bar_chart(pd.to_numeric(df["answer_correct.rate"], errors="coerce"))
-        st.dataframe(df, use_container_width=True)
+        st.dataframe(df, width="stretch")
     if quality.get("by_difficulty_stars"):
         st.markdown("**แยกตามระดับดาว**")
-        st.dataframe(_table_from_mapping(quality["by_difficulty_stars"]), use_container_width=True)
+        st.dataframe(_table_from_mapping(quality["by_difficulty_stars"]), width="stretch")
 
 
 def _tab_forecast(backtest: dict | None) -> None:
@@ -238,7 +238,7 @@ def _tab_forecast(backtest: dict | None) -> None:
         if b["score"]:
             sc = b["score"]
             st.markdown("**ผลเทียบข้อสอบจริง** (Brier ต่ำ = ดี, Recall สูง = ดี)")
-            st.dataframe(_table_from_mapping(sc.get("models")), use_container_width=True)
+            st.dataframe(_table_from_mapping(sc.get("models")), width="stretch")
             c1, c2 = st.columns(2)
             c1.metric("จำนวนข้อที่บททายตรง", sc.get("chapter_slot_hits"))
             c2.metric("คลาดเคลื่อนเฉลี่ยต่อบท (ข้อ)", sc.get("chapter_mae"))
@@ -250,18 +250,18 @@ def _tab_forecast(backtest: dict | None) -> None:
             probs = fr["forecast"].get("subskill_probs", {})
             top = sorted(probs.items(), key=lambda kv: kv[1], reverse=True)[:15]
             with st.expander("15 ทักษะที่ทำนายว่าจะออก"):
-                st.dataframe(pd.DataFrame(top, columns=["sub_skill", "prob"]), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(top, columns=["sub_skill", "prob"]), width="stretch", hide_index=True)
 
     if backtest:
         st.markdown("### Backtest ย้อนหลัง")
         st.caption(f"ปีที่ทดสอบ: {backtest.get('test_years_be')} · ตัวอย่างน้อย อ่านเป็นแนวโน้ม ไม่ใช่ข้อสรุป")
-        st.dataframe(_table_from_mapping(backtest.get("summary")), use_container_width=True)
+        st.dataframe(_table_from_mapping(backtest.get("summary")), width="stretch")
         if backtest.get("vs_baselines"):
             st.markdown("**Brier ดีขึ้นกว่า baseline เท่าไร (บวก = ดีกว่า)**")
             rows = {
                 f"{m} vs {b}": v for m, bases in backtest["vs_baselines"].items() for b, v in bases.items()
             }
-            st.dataframe(_table_from_mapping(rows), use_container_width=True)
+            st.dataframe(_table_from_mapping(rows), width="stretch")
         else:
             st.caption("รัน `python -m src.pipeline backtest` ใหม่เพื่อเทียบกับ baseline \"ออกเหมือนปีที่แล้ว\" และ \"นับความถี่ตรงๆ\"")
 
@@ -273,7 +273,7 @@ def _tab_experiments() -> None:
     else:
         if "decision" in df:
             st.bar_chart(df["decision"].replace("", "ไม่ระบุ").value_counts())
-        st.dataframe(df.iloc[::-1], use_container_width=True, hide_index=True)
+        st.dataframe(df.iloc[::-1], width="stretch", hide_index=True)
         st.download_button(
             "ดาวน์โหลด experiments.csv",
             data=df.to_csv(index=False).encode("utf-8"),
@@ -361,7 +361,7 @@ def _tab_reviews() -> None:
                 for m, info in summary.get("by_mode", {}).items()
             ]
             if mode_rows:
-                st.dataframe(pd.DataFrame(mode_rows), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(mode_rows), width="stretch", hide_index=True)
 
             st.markdown("**ค่าเฉลี่ยแยกตามระดับความยาก**")
             lv_rows = [
@@ -373,7 +373,7 @@ def _tab_reviews() -> None:
                 for lv, info in summary.get("by_level", {}).items()
             ]
             if lv_rows:
-                st.dataframe(pd.DataFrame(lv_rows), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(lv_rows), width="stretch", hide_index=True)
 
         st.markdown("**รายการข้อสอบ / ฉบับที่รีวิวทั้งหมด (บันทึกถาวร)**")
         f1, f2 = st.columns(2)
@@ -415,7 +415,7 @@ def _tab_reviews() -> None:
         if not df_rev.empty:
             filt_avg = df_rev["คะแนน"].mean()
             st.caption(f"แสดง {len(df_rev)} รายการ · ค่าเฉลี่ยตามตัวกรอง: ★ {filt_avg:.2f} / 5.00")
-            st.dataframe(df_rev.drop(columns=["คะแนน"]), use_container_width=True, hide_index=True)
+            st.dataframe(df_rev.drop(columns=["คะแนน"]), width="stretch", hide_index=True)
         else:
             st.caption("ไม่พบรายการที่ตรงกับตัวกรอง")
 
@@ -436,7 +436,7 @@ def _tab_reviews() -> None:
                 data=csv_bytes,
                 file_name="exam_reviews.csv",
                 mime="text/csv",
-                use_container_width=True,
+                width="stretch",
             )
     with d2:
         st.download_button(
@@ -445,7 +445,7 @@ def _tab_reviews() -> None:
             file_name="user_ratings.jsonl",
             mime="application/json",
             disabled=not raw_bytes,
-            use_container_width=True,
+            width="stretch",
             help="ไฟล์บันทึกถาวรที่ data/reports/user_ratings.jsonl (บน Streamlit Cloud ควรดาวน์โหลดสำรองไว้)",
         )
     with d3:
@@ -500,7 +500,7 @@ def _tab_problem_reports() -> None:
         pivot = pd.DataFrame(summary["by_chapter_category"])
         if not pivot.empty:
             table = pivot.pivot_table(index="chapter", columns="category", values="count", fill_value=0, aggfunc="sum")
-            st.dataframe(table, use_container_width=True)
+            st.dataframe(table, width="stretch")
 
     st.markdown("---")
     if is_enabled(REPORTS):
@@ -534,7 +534,7 @@ def _tab_problem_reports() -> None:
         cols = ["timestamp", "chapter_th", "sub_skill_id", "slot_number", "mode", "difficulty_level", "category", "comment", "stem_preview", "model", "job_id"]
         df = pd.DataFrame(rows)
         df = df[[c for c in cols if c in df.columns]].sort_values("timestamp", ascending=False)
-        st.dataframe(df, use_container_width=True, hide_index=True)
+        st.dataframe(df, width="stretch", hide_index=True)
         st.download_button(
             "ดาวน์โหลดรายงาน (CSV)",
             data=df.to_csv(index=False).encode("utf-8-sig"),

@@ -24,24 +24,33 @@ from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
-import streamlit.components.v1 as components
 
-from src.backtest import load_forecast_questions
+from exam_page import exam_status, exam_title, render_exam_room, render_report, start_attempt
+from src import exam_session as es
 from src import run_log
+from src.backtest import load_forecast_questions
 from src.generator import build_slots_for_mode, generate_mock_exam
 from src.llm_router import (
     PROVIDER_CATALOG,
     get_quota_status,
     list_provider_status,
     scoped_api_keys,
+    set_ai_activity,
 )
 from src.frequency_forecaster import (
     build_trap_bank,
     compute_cross_topic_pairs,
     predict_subskill_distribution,
 )
-from src.pdf_renderer import _auto_wrap_bare_latex, render_exam_bundle
+from src.pdf_renderer import (
+    THAI_TZ,
+    _auto_wrap_bare_latex,
+    render_exam_bundle,
+    render_exam_html,
+    render_solutions_html,
+)
 from src.ratings import get_rating_summary, record_rating
+from src.schema import load_syllabus
 from src.server import _format_user_friendly_error
 
 
@@ -234,6 +243,19 @@ def _redact_secrets(text: str) -> str:
     for pat in _KEY_PATTERNS:
         text = pat.sub(lambda m: (m.group(1) if m.groups() else "") + "***", text)
     return text
+
+
+def _iframe(content: str, height: int) -> None:
+    """Show our own HTML in a frame (st.iframe replaces the removed st.components.v1.html).
+
+    The frame can run scripts, so `content` must be built by our code with all question text escaped.
+    """
+    st.iframe(content, height=height)
+
+
+@st.cache_data(show_spinner=False)
+def _chapter_names() -> dict[str, str]:
+    return {ch.id: ch.name_th for strand in load_syllabus().strands for ch in strand.chapters}
 
 
 def _render_stars(n: int) -> str:
@@ -466,14 +488,16 @@ def _inject_original_css(level: int) -> None:
   .st-key-pill_question,
   .st-key-pill_mini,
   .st-key-pill_mock,
-  .st-key-pill_dash {{
+  .st-key-pill_dash,
+  .st-key-pill_sample {{
     max-width: 440px !important;
     margin: 0 auto 14px !important;
   }}
   .st-key-pill_question button,
   .st-key-pill_mini button,
   .st-key-pill_mock button,
-  .st-key-pill_dash button {{
+  .st-key-pill_dash button,
+  .st-key-pill_sample button {{
     width: 100% !important;
     min-height: 82px !important;
     border-radius: 999px !important;
@@ -491,14 +515,16 @@ def _inject_original_css(level: int) -> None:
   .st-key-pill_question button > div,
   .st-key-pill_mini button > div,
   .st-key-pill_mock button > div,
-  .st-key-pill_dash button > div {{
+  .st-key-pill_dash button > div,
+  .st-key-pill_sample button > div {{
     flex: 1 !important;
     text-align: left !important;
   }}
   .st-key-pill_question button p,
   .st-key-pill_mini button p,
   .st-key-pill_mock button p,
-  .st-key-pill_dash button p {{
+  .st-key-pill_dash button p,
+  .st-key-pill_sample button p {{
     margin: 0 !important;
     white-space: pre-line !important;
     line-height: 1.48 !important;
@@ -509,7 +535,8 @@ def _inject_original_css(level: int) -> None:
   .st-key-pill_question button p::first-line,
   .st-key-pill_mini button p::first-line,
   .st-key-pill_mock button p::first-line,
-  .st-key-pill_dash button p::first-line {{
+  .st-key-pill_dash button p::first-line,
+  .st-key-pill_sample button p::first-line {{
     font-size: 15px !important;
     font-weight: 600 !important;
     letter-spacing: 0.06em !important;
@@ -518,7 +545,8 @@ def _inject_original_css(level: int) -> None:
   .st-key-pill_question button::after,
   .st-key-pill_mini button::after,
   .st-key-pill_mock button::after,
-  .st-key-pill_dash button::after {{
+  .st-key-pill_dash button::after,
+  .st-key-pill_sample button::after {{
     font-family: 'JetBrains Mono', monospace;
     font-size: 11.5px;
     color: #d9eab8;
@@ -533,13 +561,16 @@ def _inject_original_css(level: int) -> None:
   .st-key-pill_mini button::after {{ content: "15 ข้อ"; }}
   .st-key-pill_mock button::after {{ content: "30 ข้อ • แนวปี 2570"; }}
   .st-key-pill_dash button::after {{ content: "ผลที่บันทึกไว้"; }}
+  .st-key-pill_sample button::after {{ content: "ไม่ต้องใช้คีย์"; }}
+  .st-key-pill_sample button,
   .st-key-pill_mock button {{
     border-color: rgba(132, 169, 77, 0.40) !important;
   }}
   .st-key-pill_question button:hover,
   .st-key-pill_mini button:hover,
   .st-key-pill_mock button:hover,
-  .st-key-pill_dash button:hover {{
+  .st-key-pill_dash button:hover,
+  .st-key-pill_sample button:hover {{
     transform: translateY(-2px) !important;
     background: rgba(34, 37, 48, 0.96) !important;
     border-color: rgba(132, 169, 77, 0.52) !important;
@@ -547,7 +578,7 @@ def _inject_original_css(level: int) -> None:
   }}
 
   /* General pill buttons (Difficulty panel, quiz actions, popover) */
-  .stButton button, div[data-testid="stPopover"] > button {{
+  .stButton button, .stDownloadButton button, div[data-testid="stPopover"] button {{
     border-radius: 999px !important;
     background: rgba(24, 25, 32, 0.90) !important;
     border: 1px solid rgba(255, 255, 255, 0.13) !important;
@@ -556,11 +587,11 @@ def _inject_original_css(level: int) -> None:
     font-weight: 500 !important;
     transition: all 0.18s ease !important;
   }}
-  .stButton button:hover, div[data-testid="stPopover"] > button:hover {{
+  .stButton button:hover, .stDownloadButton button:hover, div[data-testid="stPopover"] button:hover {{
     border-color: {t['accent']} !important;
     background: rgba(34, 36, 46, 0.96) !important;
   }}
-  .stButton button[kind="primary"] {{
+  .stButton button[kind="primary"], .stDownloadButton button[kind="primary"] {{
     border-color: {t['accent']} !important;
     background: {t['accent']}38 !important;
     color: #ffffff !important;
@@ -605,7 +636,7 @@ def _inject_original_css(level: int) -> None:
     border: 1px solid rgba(255,255,255,0.07);
     border-radius: 14px;
     padding: 12px 14px;
-    margin-top: 2px;
+    margin: 2px 0 16px;
     font-size: 13px;
     color: #d1d5db;
     line-height: 1.6;
@@ -626,7 +657,7 @@ def _inject_original_css(level: int) -> None:
     gap: 10px !important;
     align-items: center !important;
   }}
-  .st-key-topbar div[data-testid="stPopover"] > button {{
+  .st-key-topbar div[data-testid="stPopover"] button {{
     min-height: 40px !important;
   }}
   @media (min-width: 1041px) {{
@@ -660,6 +691,7 @@ def _inject_original_css(level: int) -> None:
     }}
   }}
   .nokey-pill {{
+    margin-bottom: 16px;
     display: flex;
     align-items: center;
     gap: 9px;
@@ -686,6 +718,17 @@ def _inject_original_css(level: int) -> None:
     color: #fde68a;
     font-size: 13px;
     line-height: 1.55;
+  }}
+
+  /* ---------- Home: exams of this session + quiet extras ---------- */
+  .st-key-shelf, .st-key-home_extras {{
+    max-width: 440px !important;
+    margin: 0 auto 10px !important;
+    gap: 8px !important;
+  }}
+  .st-key-shelf button {{
+    min-height: 48px !important;
+    border-color: {t['accent']}80 !important;
   }}
 
   /* ---------- Compact quota HUD on narrow screens ---------- */
@@ -755,7 +798,7 @@ def _inject_original_css(level: int) -> None:
     padding: 6px 8px !important;
     white-space: nowrap !important;
   }}
-  .stButton button:disabled {{
+  .stButton button:disabled, div[data-testid="stPopover"] button:disabled {{
     opacity: 0.45 !important;
     cursor: not-allowed !important;
   }}
@@ -970,7 +1013,7 @@ def _render_rotating_greeting(
   </script>
 </body>
 </html>"""
-    components.html(snippet, height=height, scrolling=False)
+    _iframe(snippet, height)
 
 
 def _render_pi_donut_html(accent: str, bright: str) -> str:
@@ -1005,9 +1048,13 @@ def _show_user_guide_dialog() -> None:
 - เมนูด้านบนจะแสดงเฉพาะ AI ที่เชื่อมต่อ API Key แล้ว หากยังไม่มีให้กดปุ่ม **`🔑 ใส่ API Key`** ที่แถบด้านบนเพื่อใส่คีย์ก่อน
 
 **2. เลือกรูปแบบข้อสอบที่ต้องการสร้าง**
-- **QUESTION (1 ข้อ):** สุ่มโจทย์ 1 ข้อ ทำและตรวจคำตอบบนหน้าเว็บทันทีพร้อมเฉลยและจุดหลอก
-- **MINI-TEST (15 ข้อ):** คละ 15 บท (ปรนัย 12 + อัตนัย 3) โหลดเป็น **A4 PDF ตัวข้อสอบ + เฉลยละเอียด**
+- **QUESTION (1 ข้อ):** สุ่มโจทย์ 1 ข้อ เลือกบทที่อยากฝึกได้ ตรวจคำตอบบนหน้าเว็บทันทีพร้อมเฉลยและจุดหลอก
+- **MINI-TEST (15 ข้อ):** คละ 15 บท (ปรนัย 12 + อัตนัย 3) ทำบนเว็บแบบจับเวลา หรือโหลดเป็น **A4 PDF ตัวข้อสอบ + เฉลยละเอียด**
 - **MOCK-TEST (30 ข้อ):** ข้อสอบจำลอง A-Level คณิต 1 ครบ 30 ข้อตาม Blueprint จริงจากโมเดลทำนาย (ปรนัย 25 + อัตนัย 5)
+
+**ทำข้อสอบบนเว็บ (ไม่ใช้โควตา AI)**
+- เปิดชุด MINI-TEST, MOCK-TEST หรือชุดตัวอย่าง แล้วกด **เริ่มทำบนเว็บ** จับเวลา 45 / 90 นาที ปักธงข้อที่ไม่แน่ใจได้ ส่งแล้วเห็นคะแนน บทที่ควรทบทวน และทำซ้ำเฉพาะข้อที่พลาดได้
+- ปิดหรือรีเฟรชแท็บแล้วชุดข้อสอบจะหาย กด **บันทึกชุดนี้** เก็บเป็นไฟล์ไว้เปิดทำต่อ หรือส่งให้เพื่อนที่ไม่มี API Key ทำได้
 
 **3. เลือกระดับความยาก (Level 1 – 3)**
 - **Level 1 (สีเขียวมะกอก):** เท่าข้อสอบจริง A-Level คณิต 1 (รหัสวิชา 61)
@@ -1075,7 +1122,7 @@ def _render_api_key_form(providers: list[dict]) -> None:
             placeholder="วาง API Key ที่นี่...",
             key=f"input_key_{p['id']}",
         )
-        if st.button(f"บันทึก {p['label']}", key=f"save_key_{p['id']}", use_container_width=True):
+        if st.button(f"บันทึก {p['label']}", key=f"save_key_{p['id']}", width="stretch"):
             keys = _session_api_keys()
             clean = val.strip()
             if clean:
@@ -1122,10 +1169,30 @@ def _render_app() -> None:
         st.session_state.last_result = None
     if "checked_single" not in st.session_state:
         st.session_state.checked_single = None
+    if "exams" not in st.session_state:
+        st.session_state.exams = []  # MINI/MOCK/sample/opened exams of this session, newest first
+
+    # A generation request is made by a button and run at the start of the NEXT script run, so the
+    # screen shows only the loader and the controls above it are locked while the AI works.
+    gen_request = st.session_state.pop("gen_request", None)
+    busy = gen_request is not None
 
     level = int(st.session_state.difficulty_level) if st.session_state.view != "home" else 1
     theme = LEVEL_THEMES[level]
     _inject_original_css(level)
+
+    if st.session_state.view == "exam" and not busy:
+        res = st.session_state.last_result
+        attempt = (res or {}).get("attempt")
+        if attempt and es.is_expired(attempt):
+            es.submit(attempt)
+            st.session_state.exam_timeup = True
+        if attempt and attempt["status"] == "doing":
+            # Exam room: no top bar, no quota box, nothing to distract.
+            render_exam_room(res, theme, _iframe)
+            return
+        st.session_state.view = "result" if res else "home"
+        st.rerun()
 
     # Top bar: guide (fixed top-left on desktop) + model selector + API Keys popover.
     # One keyed container so CSS can keep it compact on phones (see .st-key-topbar).
@@ -1139,19 +1206,22 @@ def _render_app() -> None:
     with st.container(key="topbar"):
         col_guide, top_l, top_r = st.columns([1.15, 3.2, 1.05], vertical_alignment="center")
         with col_guide:
-            if st.button("📖 คู่มือใช้งาน", key="open_guide_btn"):
+            if st.button("📖 คู่มือใช้งาน", key="open_guide_btn", disabled=busy):
                 _show_user_guide_dialog()
         with top_l:
             if model_options:
-                labels = [x[0] for x in model_options]
-                sel_idx = st.selectbox(
+                # The option is the model itself, not its position: adding or removing a key changes
+                # the positions and used to switch the student to another model silently.
+                labels = {f"{pid}|{m}": label for label, pid, m in model_options}
+                picked_model = st.selectbox(
                     "โมเดล AI",
-                    range(len(labels)),
-                    format_func=lambda i: labels[i],
+                    list(labels),
+                    format_func=lambda o: labels.get(o, o),
                     label_visibility="collapsed",
-                    key="model_selector_idx",
+                    key="model_selector",
+                    disabled=busy,
                 )
-                selected_provider, selected_model = model_options[sel_idx][1], model_options[sel_idx][2]
+                selected_provider, selected_model = picked_model.split("|", 1)
             else:
                 selected_provider, selected_model = "", ""
                 st.markdown(
@@ -1162,7 +1232,7 @@ def _render_app() -> None:
 
         with top_r:
             keys_label = "🔑 API Keys" if model_options else "🔑 ใส่ API Key"
-            with st.popover(keys_label, use_container_width=True):
+            with st.popover(keys_label, width="stretch", disabled=busy):
                 _render_api_key_form(providers)
 
     key_flash = st.session_state.pop("key_flash", None)
@@ -1190,11 +1260,15 @@ def _render_app() -> None:
         )
         left_txt = (
             "ฟรีไม่จำกัด"
+            if selected_provider == "ollama"
+            else f"ใช้ไปวันนี้ {q_stat.get('rpd_used', 0)} ครั้ง"
             if q_stat.get("unlimited")
             else f"เหลือ {q_stat.get('rpd_remaining', 0)}/{q_stat.get('rpd_limit', 0)}"
         )
         right_txt = (
             "Max ∞"
+            if selected_provider == "ollama"
+            else "คิดเงินตามใช้จริง"
             if q_stat.get("unlimited")
             else f"RPM {q_stat.get('rpm_used', 0)}/{q_stat.get('rpm_limit', 0)}"
         )
@@ -1213,18 +1287,21 @@ def _render_app() -> None:
     <span class="qh-num">{right_txt}</span>
   </div>
   <div class="qh-track"><div class="qh-fill" style="width:{pct}%; background:{bar_grad};"></div></div>
-  <div class="qh-act">{act_txt}</div>
+  <div class="qh-act">{html.escape(str(act_txt))}</div>
 </div>
             """,
             unsafe_allow_html=True,
         )
 
-    def _run_generation(mode: str, chosen_level: int) -> None:
+    def _request_generation(mode: str, chosen_level: int, chapter_id: str | None = None) -> None:
+        st.session_state.gen_request = (mode, chosen_level, chapter_id)
+        st.rerun()
+
+    def _run_generation(mode: str, chosen_level: int, chapter_id: str | None) -> None:
         if not selected_provider or not selected_model:
             st.error("ยังไม่ได้ใส่ API Key — กดปุ่ม 🔑 ใส่ API Key ที่แถบด้านบนก่อนครับ")
             st.button("← กลับไปเลือกใหม่", key="gen_back_nokey")
             return
-        st.session_state.checked_single = None
         t_run = LEVEL_THEMES[chosen_level]
         donut_slot = st.empty()
         donut_slot.markdown(_render_pi_donut_html(t_run["accent"], t_run["bright"]), unsafe_allow_html=True)
@@ -1237,6 +1314,7 @@ def _render_app() -> None:
                 mode=mode,
                 subskill_probs=probs,
                 cross_topic_pairs=cross_pairs,
+                chapter_id=chapter_id,
             )
             job_id = uuid.uuid4().hex[:12]
             out_dir = JOBS_DIR / job_id
@@ -1245,7 +1323,7 @@ def _render_app() -> None:
                 frac = max(0.08, min(0.95, done / max(1, total)))
                 prog_bar.progress(
                     frac,
-                    text=f"ข้อ {done}/{total} • {slot.chapter_id} ({slot.sub_skill_id})",
+                    text=f"ข้อ {done}/{total} • {_chapter_names().get(slot.chapter_id, slot.chapter_id)}",
                 )
 
             gen_started = True
@@ -1263,10 +1341,15 @@ def _render_app() -> None:
                 run_meta={"mode": mode, "source": "streamlit"},
             )
 
-            now = datetime.now()
+            now = datetime.now(THAI_TZ)
             be_yy = (now.year + 543) % 100
             stamp = f"{now:%H.%M-%d-%m}-{be_yy:02d}"
             payload: dict = {
+                "job_id": job_id,
+                "source": "ai",
+                "provider": selected_provider,
+                "model": selected_model,
+                "chapter_filter": chapter_id,
                 "mode": mode,
                 "difficulty_level": chosen_level,
                 "items": items,
@@ -1280,29 +1363,16 @@ def _render_app() -> None:
 
             if mode in ("mini_test", "mock_test"):
                 prog_bar.progress(0.96, text="กำลังจัดหน้า PDF มาตรฐาน A-Level รหัสวิชา 61...")
-                try:
-                    bundle = render_exam_bundle(
-                        items=items,
-                        mode=mode,
-                        target_year_be=2570,
-                        out_dir=out_dir,
-                        difficulty_level=chosen_level,
-                    )
-                    payload["exam_pdf_bytes"] = bundle["exam_pdf"].read_bytes()
-                    payload["solutions_pdf_bytes"] = bundle["solutions_pdf"].read_bytes()
-                    payload["exam_html"] = bundle["exam_html"].read_text(encoding="utf-8")
-                    payload["solutions_html"] = bundle["solutions_html"].read_text(encoding="utf-8")
-                except Exception as pdf_exc:
-                    from src.pdf_renderer import render_exam_html, render_solutions_html
-
-                    payload["exam_html"] = render_exam_html(items, mode=mode, target_year_be=2570, difficulty_level=chosen_level)
-                    payload["solutions_html"] = render_solutions_html(items, mode=mode, target_year_be=2570, difficulty_level=chosen_level)
-                    payload["pdf_warning"] = f"ใช้โหมด HTML Preview ชั่วคราว ({pdf_exc})"
+                _attach_pdf(payload)
 
             donut_slot.empty()
             prog_bar.empty()
-            st.session_state.last_result = payload
-            st.session_state.view = "result"
+            if mode == "question":
+                st.session_state.checked_single = None
+                st.session_state.last_result = payload
+                st.session_state.view = "result"
+            else:
+                _open_exam(payload)
             st.rerun()
         except Exception as exc:
             donut_slot.empty()
@@ -1332,14 +1402,28 @@ def _render_app() -> None:
                 st.code(detail, language=None)
             # Any click reruns the script with the same view, which redraws the previous screen.
             st.button("← กลับไปหน้าก่อนหน้า", key="gen_back_after_error", type="primary")
+        finally:
+            set_ai_activity("idle", "พร้อมใช้งาน")  # otherwise the quota box says "working" for 2 minutes
+
+    if gen_request:
+        _run_generation(*gen_request)
+        return
 
     # ================= VIEW 1: HOME (Exact 3 Stacked Floating Oval Pills) =================
     if st.session_state.view == "home":
         _render_rotating_greeting(GREETINGS, st.session_state.greeting, height=150)
+        _render_exam_shelf()
+        if not selected_provider and st.button(
+            "ลองทำเลย\nชุดตัวอย่าง 15 ข้อ จับเวลา ตรวจคะแนน และดูบทที่ควรทบทวน",
+            key="pill_sample",
+            width="stretch",
+        ):
+            _open_exam(es.load_sample_exam())
+            st.rerun()
         if st.button(
-            "QUESTION\nสุ่มโจทย์ 1 ข้อ ทำและตรวจคำตอบบนหน้าเว็บทันที",
+            "QUESTION\nเลือกบทหรือสุ่ม 1 ข้อ ทำและตรวจคำตอบบนหน้าเว็บทันที",
             key="pill_question",
-            use_container_width=True,
+            width="stretch",
         ):
             st.session_state.pending_mode = "question"
             st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
@@ -1349,7 +1433,7 @@ def _render_app() -> None:
         if st.button(
             "MINI-TEST\nแบบทดสอบ 15 ข้อ สุ่มกระจายให้หลากหลายบทที่สุด",
             key="pill_mini",
-            use_container_width=True,
+            width="stretch",
         ):
             st.session_state.pending_mode = "mini_test"
             st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
@@ -1359,7 +1443,7 @@ def _render_app() -> None:
         if st.button(
             "MOCK-TEST\nข้อสอบจำลองเต็มชุด 30 ข้อ ตามแนวที่โมเดลทำนายไว้สำหรับปี 2570",
             key="pill_mock",
-            use_container_width=True,
+            width="stretch",
         ):
             st.session_state.pending_mode = "mock_test"
             st.session_state.challenge_greeting = random.choice(CHALLENGE_GREETINGS)
@@ -1369,10 +1453,11 @@ def _render_app() -> None:
         if st.button(
             "DASHBOARD\nดูผลที่บันทึกไว้: การสร้างโจทย์ คุณภาพ คำทำนายเทียบข้อสอบจริง และการทดลอง",
             key="pill_dash",
-            use_container_width=True,
+            width="stretch",
         ):
             st.session_state.view = "dashboard"
             st.rerun()
+        _render_home_extras(show_sample=bool(selected_provider))
         return
 
     # ================= VIEW: RESULTS DASHBOARD =================
@@ -1389,8 +1474,8 @@ def _render_app() -> None:
     if st.session_state.view == "difficulty":
         mode = st.session_state.pending_mode or "mock_test"
         mode_title, mode_badge = MODE_LABELS[mode]
-        stage_holder = st.empty()
-        with stage_holder.container():
+        chapter_choice = None
+        with st.container():
             _render_rotating_greeting(
                 CHALLENGE_GREETINGS, st.session_state.challenge_greeting, height=125
             )
@@ -1416,6 +1501,14 @@ def _render_app() -> None:
                     f'''<div class="diff-desc"><strong>{theme['title']}</strong><br/>{theme['desc']}</div>''',
                     unsafe_allow_html=True,
                 )
+                if mode == "question":
+                    names = _chapter_names()
+                    chapter_choice = st.selectbox(
+                        "บทที่อยากฝึก",
+                        [None, *names],
+                        format_func=lambda c: names[c] if c else "สุ่มทุกบท",
+                        key="chapter_choice",
+                    )
                 if not selected_provider:
                     st.markdown(
                         '<div class="nokey-note">ยังไม่ได้ใส่ API Key จึงยังสร้างข้อสอบไม่ได้ '
@@ -1425,12 +1518,12 @@ def _render_app() -> None:
 
             b1, b2 = st.columns([1, 2])
             with b1:
-                back_clicked = st.button("← ย้อนกลับ", use_container_width=True)
+                back_clicked = st.button("← ย้อนกลับ", width="stretch")
             with b2:
                 start_clicked = st.button(
                     "เริ่มสร้างข้อสอบ",
                     type="primary",
-                    use_container_width=True,
+                    width="stretch",
                     disabled=not selected_provider,
                     help="ใช้โควตา AI ของคีย์ที่เลือก",
                 )
@@ -1441,8 +1534,7 @@ def _render_app() -> None:
             st.session_state.greeting = random.choice(GREETINGS)
             st.rerun()
         if start_clicked:
-            stage_holder.empty()
-            _run_generation(mode, new_lv)
+            _request_generation(mode, new_lv, chapter_choice)
         return
 
     # ================= VIEW 3: RESULT (Interactive QUESTION or PDF Panel) =================
@@ -1457,9 +1549,7 @@ def _render_app() -> None:
     if res["mode"] == "question" and res["items"]:
         q = res["items"][0]
         if st.button("← หน้าหลัก", key="back_from_question"):
-            st.session_state.view = "home"
-            st.session_state.difficulty_level = 1
-            st.rerun()
+            _go_home()
 
         fmt_label = "ปรนัย 5 ตัวเลือก" if q["question_format"] == "mcq_5" else "เติมคำตอบตัวเลข"
         with st.container(key="qcard"):
@@ -1481,10 +1571,10 @@ def _render_app() -> None:
                     options=list(range(1, len(choices) + 1)),
                     format_func=lambda idx: f"{idx}.  {choices[idx - 1]}",
                     index=None,
-                    key="sq_radio_choice",
+                    key=f"sq_radio_{res['job_id']}",
                 )
             else:
-                user_choice = st.text_input("พิมพ์คำตอบเป็นตัวเลข (0 – 9999.99)", key="sq_num_input")
+                user_choice = st.text_input("พิมพ์คำตอบเป็นตัวเลข (0 – 9999.99)", key=f"sq_num_{res['job_id']}")
 
         # Feedback sits right under the answer, above the buttons that produce it.
         feedback = st.container()
@@ -1492,27 +1582,30 @@ def _render_app() -> None:
         with st.container(key="qactions"):
             c1, c2 = st.columns([1.3, 1])
             with c1:
-                if st.button("ตรวจคำตอบ", type="primary", use_container_width=True):
+                if st.button("ตรวจคำตอบ", type="primary", width="stretch"):
                     if q["question_format"] == "mcq_5":
                         if user_choice is None:
                             need_input_msg = "เลือกคำตอบ 1 ใน 5 ตัวเลือกก่อน แล้วกดตรวจอีกครั้ง"
                         else:
-                            ok = str(user_choice) == str(q["answer"])
+                            ok = es.is_correct(q, user_choice)
                             st.session_state.checked_single = ("ok" if ok else "bad", f"ตัวเลือกที่ {q['answer']}")
                     else:
-                        raw = str(user_choice or "").strip().replace(",", "")
-                        if not raw:
+                        if not str(user_choice or "").strip():
                             need_input_msg = "พิมพ์คำตอบเป็นตัวเลขก่อน แล้วกดตรวจอีกครั้ง"
+                        elif es.parse_number(user_choice) is None:
+                            need_input_msg = "คำตอบนี้ไม่ใช่ตัวเลข ใส่เฉพาะตัวเลข เช่น 12.5 หรือ 3/4"
                         else:
-                            try:
-                                ok = abs(float(raw) - float(str(q["answer"]).replace(",", ""))) <= 1e-3
-                            except ValueError:
-                                ok = False
+                            ok = es.is_correct(q, user_choice)
                             st.session_state.checked_single = ("ok" if ok else "bad", str(q["answer"]))
             with c2:
-                if st.button("ดูเฉลย", use_container_width=True):
+                if st.button("ดูเฉลย", width="stretch"):
                     lbl = f"ตัวเลือกที่ {q['answer']}" if q["question_format"] == "mcq_5" else str(q["answer"])
                     st.session_state.checked_single = ("info", lbl)
+
+        # First verdict per question counts; looking at the key first is not a win.
+        tally: dict = st.session_state.setdefault("question_tally", {})
+        if st.session_state.checked_single:
+            tally.setdefault(res["job_id"], st.session_state.checked_single[0])
 
         with feedback:
             if need_input_msg:
@@ -1530,83 +1623,195 @@ def _render_app() -> None:
                     trap = q.get("key_trap")
                     notes = []
                     if trap:
-                        notes.append(f"จุดหลอกที่ต้องระวัง: {trap}")
+                        notes.append(f"จุดหลอกที่ต้องระวัง: {_auto_wrap_bare_latex(trap)}")
                     if q.get("sympy_computed_answer") not in (None, ""):
                         notes.append("✓ คำตอบผ่านการคำนวณซ้ำด้วยโปรแกรมแล้ว")
                     if notes:
                         st.caption(" · ".join(notes))
 
         if st.button(
-            "สุ่มข้อถัดไป  ·  ใช้โควตา AI",
+            ("ข้อถัดไปในบทนี้" if res.get("chapter_filter") else "สุ่มข้อถัดไป") + "  ·  ใช้โควตา AI",
             key="next_question",
-            use_container_width=True,
+            width="stretch",
             help="สร้างโจทย์ข้อใหม่ด้วย AI ระดับเดิม ใช้โควตาของคีย์ที่เลือก",
         ):
-            _run_generation("question", res_lv)
+            _request_generation("question", res_lv, res.get("chapter_filter"))
+        if len(tally) > 1:
+            st.caption(f"รอบนี้ทำไป {len(tally)} ข้อ ตอบถูกตั้งแต่ครั้งแรก {sum(v == 'ok' for v in tally.values())} ข้อ")
         _render_optional_rating_bar(res, label="ให้คะแนนข้อนี้")
         _render_problem_report(res)
         return
 
     # MINI-TEST / MOCK-TEST Result Panel
     if st.button("← หน้าหลัก", key="back_from_result"):
-        st.session_state.view = "home"
-        st.session_state.difficulty_level = 1
-        st.rerun()
-    st.markdown(
-        f"""
+        _go_home()
+    attempt = res.get("attempt")
+    submitted = bool(attempt and attempt["status"] == "submitted")
+    if submitted:
+        render_report(
+            res, res_theme, can_generate=bool(selected_provider),
+            on_practice=lambda ch: _request_generation("question", res_lv, ch),
+        )
+    else:
+        minutes = es.DURATION_MIN[res["mode"]]
+        full = sum(es.POINTS[q["question_format"]] for q in res["items"])
+        st.markdown(
+            f"""
 <div class="studio-card">
   <div class="diff-meta-row" style="margin-bottom:0;">
-    <strong>{res['mode'].upper().replace('_', '-')} • {len(res['items'])} ข้อ</strong>
+    <strong>{exam_title(res)} • {len(res['items'])} ข้อ • เต็ม {full} คะแนน</strong>
     <span class="diff-badge">{res_theme['badge']}</span>
   </div>
 </div>
-        """,
-        unsafe_allow_html=True,
-    )
+            """,
+            unsafe_allow_html=True,
+        )
+        if attempt:
+            if st.button(f"ทำต่อ ({exam_status(res)})", type="primary", width="stretch", key="exam_resume"):
+                st.session_state.view = "exam"
+                st.rerun()
+        else:
+            s1, s2 = st.columns([1.5, 1])
+            timed = s1.button(f"เริ่มทำบนเว็บ จับเวลา {minutes} นาที", type="primary", width="stretch", key="exam_start")
+            untimed = s2.button("ทำแบบไม่จับเวลา", width="stretch", key="exam_start_untimed")
+            if timed or untimed:
+                start_attempt(res, minutes if timed else None)
+            st.caption("ตรวจคะแนนให้ทันทีพร้อมสรุปบทที่ควรทบทวน ไม่ใช้โควตา AI")
+        if res.get("source") == "sample":
+            st.caption("โจทย์ชุดนี้ Claude แต่งขึ้นใหม่ ไม่ใช่ข้อสอบจริง คำตอบทุกข้อคำนวณซ้ำด้วยโปรแกรมแล้ว")
+
+    st.markdown("#### ไฟล์ข้อสอบ" if submitted else "**ไฟล์ข้อสอบ**")
     if res.get("pdf_warning"):
         st.warning(res["pdf_warning"])
-
     stamp = res["stamp"]
     d1, d2 = st.columns(2)
     if res.get("exam_pdf_bytes"):
-        with d1:
-            st.download_button(
-                "ตัวข้อสอบ (Exam Paper PDF)",
-                data=res["exam_pdf_bytes"],
-                file_name=f"ALevel61_{res['mode']}_{stamp}_exam.pdf",
-                mime="application/pdf",
-                type="primary",
-                use_container_width=True,
-            )
-    if res.get("solutions_pdf_bytes"):
-        with d2:
-            st.download_button(
-                "เฉลยละเอียด (Answer Key PDF)",
-                data=res["solutions_pdf_bytes"],
-                file_name=f"ALevel61_{res['mode']}_{stamp}_solutions.pdf",
-                mime="application/pdf",
-                use_container_width=True,
-            )
+        d1.download_button(
+            "ตัวข้อสอบ PDF",
+            data=res["exam_pdf_bytes"],
+            file_name=f"ALevel61_{res['mode']}_{stamp}_exam.pdf",
+            mime="application/pdf",
+            on_click="ignore",
+            width="stretch",
+        )
+        d2.download_button(
+            "เฉลยละเอียด PDF",
+            data=res["solutions_pdf_bytes"],
+            file_name=f"ALevel61_{res['mode']}_{stamp}_solutions.pdf",
+            mime="application/pdf",
+            on_click="ignore",
+            width="stretch",
+        )
+    elif d1.button("สร้างไฟล์ PDF", width="stretch", key="make_pdf"):
+        with st.spinner("กำลังจัดหน้า PDF..."):
+            _attach_pdf(res)
+        st.rerun()
+    (st if res.get("exam_pdf_bytes") else d2).download_button(
+        "บันทึกชุดนี้ไว้ทำต่อหรือส่งให้เพื่อน (.json)",
+        data=es.dump_exam(res),
+        file_name=f"ALevel61_{res['mode']}_{stamp}.json",
+        mime="application/json",
+        on_click="ignore",
+        width="stretch",
+        help="มีโจทย์ เฉลย และคำตอบที่ทำไว้ ไม่มี API Key เปิดได้จากหน้าแรก โดยไม่ใช้โควตา AI",
+    )
 
-    t1, t2, t3 = st.tabs(["สรุปรายข้อ", "Preview ตัวข้อสอบ", "Preview เฉลยละเอียด"])
+    _attach_html(res)
+    t1, t2, t3 = st.tabs(["สรุปรายข้อ", "ตัวอย่างข้อสอบ", "ตัวอย่างเฉลย"])
     with t1:
         for q in res["items"]:
-            fmt_th = "ปรนัย" if q["question_format"] == "mcq_5" else "เติมคำ Part 2"
-            st.markdown(f"- **ข้อ {q['slot_number']}** • {q.get('chapter_th', q['chapter_id'])} ({fmt_th}) — `{_render_stars(q.get('difficulty_stars', 3))}`")
+            fmt_th = "ปรนัย" if q["question_format"] == "mcq_5" else "เติมคำตอบ"
+            st.markdown(f"- **ข้อ {q['slot_number']}** • {q.get('chapter_th', q['chapter_id'])} ({fmt_th}) — {_render_stars(q.get('difficulty_stars', 3))}")
     with t2:
-        if res.get("exam_html"):
-            components.html(res["exam_html"], height=680, scrolling=True)
+        _iframe(res["exam_html"], 680)
     with t3:
-        if res.get("solutions_html"):
-            components.html(res["solutions_html"], height=680, scrolling=True)
+        _iframe(res["solutions_html"], 680)
 
-    _render_optional_rating_bar(res, label="ให้คะแนนชุดนี้")
-    _render_problem_report(res)
+    if res.get("source") == "ai":
+        # Opened files are not rated or reported: their text comes from outside, and the ratings
+        # backup can be a public branch.
+        _render_optional_rating_bar(res, label="ให้คะแนนชุดนี้")
+        _render_problem_report(res)
 
-    if st.button("สร้างข้อสอบชุดใหม่", use_container_width=True):
-        st.session_state.view = "home"
-        st.session_state.difficulty_level = 1
-        st.rerun()
+    if st.button("สร้างข้อสอบชุดใหม่", width="stretch"):
+        _go_home()
+
+
+_MAX_EXAMS_PER_SESSION = 5
+
+
+def _go_home() -> None:
+    st.session_state.view = "home"
+    st.session_state.difficulty_level = 1
+    st.rerun()
+
+
+def _open_exam(res: dict) -> None:
+    """Put an exam on this session's shelf (so a QUESTION run or a trip home never loses it) and show it."""
+    others = [e for e in st.session_state.exams if e["job_id"] != res["job_id"]]
+    st.session_state.exams = [res, *others][:_MAX_EXAMS_PER_SESSION]
+    st.session_state.last_result = res
+    st.session_state.difficulty_level = int(res["difficulty_level"])
+    st.session_state.view = "result"
+
+
+def _attach_html(res: dict) -> None:
+    """Printable HTML built from the (escaped) questions; never taken from an uploaded file."""
+    if not res.get("exam_html"):
+        args = {"mode": res["mode"], "target_year_be": 2570, "difficulty_level": res["difficulty_level"]}
+        res["exam_html"] = render_exam_html(res["items"], **args)
+        res["solutions_html"] = render_solutions_html(res["items"], **args)
+
+
+def _attach_pdf(res: dict) -> None:
+    """Render both PDFs. On failure keep the exam usable and say so; the button lets the student retry."""
+    try:
+        bundle = render_exam_bundle(
+            items=res["items"],
+            mode=res["mode"],
+            target_year_be=2570,
+            out_dir=JOBS_DIR / uuid.uuid4().hex[:12],
+            difficulty_level=res["difficulty_level"],
+        )
+        res["exam_pdf_bytes"] = bundle["exam_pdf"].read_bytes()
+        res["solutions_pdf_bytes"] = bundle["solutions_pdf"].read_bytes()
+        res["exam_html"] = bundle["exam_html"].read_text(encoding="utf-8")
+        res["solutions_html"] = bundle["solutions_html"].read_text(encoding="utf-8")
+        res["pdf_warning"] = None
+    except Exception:
+        traceback.print_exc()
+        res["pdf_warning"] = "สร้างไฟล์ PDF ไม่สำเร็จ ทำบนเว็บหรือดูตัวอย่างด้านล่างได้ตามปกติ และกดสร้าง PDF ใหม่ได้"
+
+
+def _render_exam_shelf() -> None:
+    exams = st.session_state.exams
+    if not exams:
+        return
+    with st.container(key="shelf"):
+        for res in exams:
+            if st.button(f"{exam_title(res)} · {len(res['items'])} ข้อ · {exam_status(res)}", key=f"shelf_{res['job_id']}", width="stretch"):
+                st.session_state.last_result = res
+                st.session_state.difficulty_level = int(res["difficulty_level"])
+                doing = (res.get("attempt") or {}).get("status") == "doing"
+                st.session_state.view = "exam" if doing else "result"
+                st.rerun()
+
+
+def _render_home_extras(show_sample: bool) -> None:
+    with st.container(key="home_extras"):
+        if show_sample and st.button("ทำชุดตัวอย่าง 15 ข้อ (ไม่ใช้โควตา AI)", key="open_sample", width="stretch"):
+            _open_exam(es.load_sample_exam())
+            st.rerun()
+        with st.popover("เปิดชุดข้อสอบที่บันทึกไว้", width="stretch"):
+            up = st.file_uploader("ไฟล์ .json ที่บันทึกจากเว็บนี้ หรือที่เพื่อนส่งมา", type=["json"], key="exam_file", max_upload_size=1)
+            if up is not None and st.button("เปิดชุดนี้", type="primary", key="open_file", width="stretch"):
+                try:
+                    res = es.load_exam(up.getvalue())
+                except es.ExamFileError as exc:
+                    st.error(str(exc))
+                else:
+                    _open_exam(res)
+                    st.rerun()
 
 
 _MAX_REPORTS_PER_SESSION = 30
@@ -1753,8 +1958,8 @@ def _render_problem_report(res: dict) -> None:
                     sub_skill_id=str(q.get("sub_skill_id") or ""),
                     question_format=str(q.get("question_format") or ""),
                     stem_preview=str(q.get("stem_latex") or ""),
-                    provider=str(st.session_state.get("provider") or ""),
-                    model=str(st.session_state.get("model") or ""),
+                    provider=str(res.get("provider") or ""),
+                    model=str(res.get("model") or ""),
                 )
             except Exception:
                 st.error("บันทึกรายงานไม่สำเร็จ ลองใหม่อีกครั้ง")
@@ -1967,8 +2172,8 @@ def _render_optional_rating_bar(res: dict, label: str = "ให้คะแน�
                         mode=mode_val,
                         difficulty_level=diff_lv,
                         job_id=job_key,
-                        provider=str(st.session_state.get("provider") or ""),
-                        model=str(st.session_state.get("model") or ""),
+                        provider=str(res.get("provider") or ""),
+                        model=str(res.get("model") or ""),
                         question_count=len(items),
                         item_label=item_label,
                         stem_preview=stem_preview,

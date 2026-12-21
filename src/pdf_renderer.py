@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -28,9 +28,13 @@ def _difficulty_color(difficulty_level: int = 1) -> str:
     return DIFFICULTY_COLORS.get(int(difficulty_level), DIFFICULTY_COLORS[1])
 
 
+# Streamlit Cloud runs in UTC; the times printed for students are Thai time (UTC+7, no DST).
+THAI_TZ = timezone(timedelta(hours=7))
+
+
 def _format_generated_timestamp(dt: datetime | None = None) -> str:
     """Format generation timestamp as 'HH : MM / DD-MM-YY' (2-digit Thai BE year)."""
-    now = dt or datetime.now()
+    now = dt or datetime.now(THAI_TZ)
     be_yy = (now.year + 543) % 100
     return f"{now:%H} : {now:%M} / {now:%d}-{now:%m}-{be_yy:02d}"
 

@@ -5,7 +5,7 @@ Includes:
 - Client-side RPM limiter per (provider, model, key) (src/rate_limiter.py, LLM_RPM, default 12)
 - Per-model Circuit Breaker (cooldown on 429/503) + gentle pacing to prevent RPM storms
 - OpenAI reasoning model (o1/o3/o4) temperature handling
-- Anthropic 8192 max_tokens for 5-question batch JSON
+- Anthropic: 16000 max_tokens (thinking + 5-question batch JSON), no temperature
 - Provider-aware concurrency recommendations (Ollama = 1 worker, Cloud = 3 workers)
 """
 
@@ -30,7 +30,7 @@ from google.genai import types
 from pydantic import BaseModel
 
 from src import run_log
-from src.rate_limiter import GLOBAL_LIMITER
+from src.rate_limiter import GLOBAL_LIMITER, key_fingerprint
 
 try:
     _QUOTA_TZ = ZoneInfo("America/Los_Angeles")
@@ -99,9 +99,10 @@ _CLIENT_CACHE: dict[tuple[str, int], genai.Client] = {}
 _CLIENT_LOCK = threading.Lock()
 _COOLDOWN_LOCK = threading.Lock()
 _MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
-_LAST_DISPATCH_TS = 0.0
 _PACE_LOCK = threading.Lock()
-_GEMINI_PACE_SECONDS = 1.0
+# Pacing is per API key: one visitor's 429 must not slow down everybody else on the public app.
+_LAST_DISPATCH_TS: dict[str, float] = {}
+_GEMINI_PACE_SECONDS: dict[str, float] = {}
 _NO_THINKING_CONFIG_MODELS: set[str] = set()
 
 _QUOTA_LOCK = threading.Lock()
@@ -110,53 +111,65 @@ _RPM_TIMESTAMPS: dict[str, list[float]] = {}
 _QUOTA_STATE: dict[str, dict] = {}
 _QUOTA_LOADED_DATE: str = ""
 _ACTIVITY_LOCK = threading.Lock()
-_CURRENT_ACTIVITY: dict[str, object] = {
+_IDLE_ACTIVITY: dict[str, object] = {
     "state": "idle",
     "text": "พร้อมใช้งาน",
     "detail": "เลือกโหมดด้านล่างเพื่อเริ่มสร้างข้อสอบ",
     "recent": [],
     "updated_at": 0.0,
 }
+# One entry per visitor scope (see `_activity_scope`), so visitors never see each other's activity.
+_ACTIVITY: dict[str, dict] = {}
+_MAX_ACTIVITY_SCOPES = 200
+
+
+def _session_key(provider: str) -> str | None:
+    """The key THIS browser session typed for `provider` (None = owner's env key or the local server)."""
+    return (_SCOPED_API_KEYS.get() or {}).get(provider)
+
+
+def _quota_key(provider: str, model: str) -> str:
+    """Counter key. A visitor's own API key has its own free quota, so it gets its own counter.
+
+    The owner's shared key and the single-user local server keep the plain ``provider:model`` key.
+    Only a short hash of the API key is used, never the key itself.
+    """
+    own = _session_key(provider)
+    return f"{provider}:{model}" + (f"#{key_fingerprint(own)}" if own else "")
+
+
+def _activity_scope() -> str:
+    scoped = _SCOPED_API_KEYS.get()
+    return key_fingerprint("|".join(f"{k}={v}" for k, v in sorted(scoped.items()))) if scoped else ""
 
 
 def set_ai_activity(state: str, text: str, detail: str = "") -> None:
     """Update real-time AI activity + rolling 3-step event log shown in the top-right HUD."""
     now = time.time()
     stamp = time.strftime("%H:%M:%S")
+    scope = _activity_scope()
     with _ACTIVITY_LOCK:
-        _CURRENT_ACTIVITY["state"] = state
-        _CURRENT_ACTIVITY["text"] = text
-        _CURRENT_ACTIVITY["detail"] = detail
-        _CURRENT_ACTIVITY["updated_at"] = now
-        recent = list(_CURRENT_ACTIVITY.get("recent", []))
+        if scope not in _ACTIVITY and len(_ACTIVITY) >= _MAX_ACTIVITY_SCOPES:
+            _ACTIVITY.pop(min(_ACTIVITY, key=lambda k: float(_ACTIVITY[k]["updated_at"])))
+        cur = _ACTIVITY.setdefault(scope, dict(_IDLE_ACTIVITY))
+        cur.update(state=state, text=text, detail=detail, updated_at=now)
+        recent = list(cur["recent"])
         if state == "idle":
             if detail:
                 recent.append(f"{stamp} • {detail}")
-                _CURRENT_ACTIVITY["recent"] = recent[-3:]
-        else:
-            line = f"{stamp} • {text}"
-            if not recent or not recent[-1].endswith(text):
-                recent.append(line)
-                _CURRENT_ACTIVITY["recent"] = recent[-3:]
+        elif not recent or not recent[-1].endswith(text):
+            recent.append(f"{stamp} • {text}")
+        cur["recent"] = recent[-3:]
 
 
 def get_ai_activity() -> dict:
     with _ACTIVITY_LOCK:
-        st = dict(_CURRENT_ACTIVITY)
+        cur = dict(_ACTIVITY.get(_activity_scope(), _IDLE_ACTIVITY))
     # Auto-return to idle if stale (> 120s without updates)
-    if st["state"] != "idle" and (time.time() - float(st.get("updated_at", 0.0))) > 120.0:
-        return {
-            "state": "idle",
-            "text": "พร้อมใช้งาน",
-            "detail": "เลือกโหมดด้านล่างเพื่อเริ่มสร้างข้อสอบ",
-            "recent": list(st.get("recent", []))[-3:],
-        }
-    return {
-        "state": st["state"],
-        "text": st["text"],
-        "detail": st.get("detail", ""),
-        "recent": list(st.get("recent", []))[-3:],
-    }
+    if cur["state"] != "idle" and (time.time() - float(cur["updated_at"])) > 120.0:
+        cur = {**_IDLE_ACTIVITY, "recent": cur["recent"]}
+    return {k: cur[k] for k in ("state", "text", "detail")} | {"recent": list(cur["recent"])[-3:]}
+
 
 GEMINI_FREE_QUOTA_DEFAULTS: dict[str, dict[str, int]] = {
     "gemini-3.5-flash-lite": {"rpd": 500, "rpm": 15},
@@ -228,7 +241,7 @@ def _parse_server_limit(msg: str) -> int | None:
 
 def record_request_usage(provider: str, model: str) -> None:
     """Record a dispatched LLM call for real-time RPM/RPD quota tracking."""
-    key = f"{provider}:{model}"
+    key = _quota_key(provider, model)
     now = time.time()
     with _QUOTA_LOCK:
         _load_quota_state_unlocked()
@@ -239,8 +252,10 @@ def record_request_usage(provider: str, model: str) -> None:
         entry = _QUOTA_STATE.setdefault(key, {"rpd_used": 0})
         defaults = GEMINI_FREE_QUOTA_DEFAULTS.get(model, {"rpd": 20, "rpm": 10})
         rpd_limit = int(entry.get("rpd_limit") or defaults["rpd"])
+        if provider != "gemini":  # pay-as-you-go: count calls, there is no free daily limit to reset
+            entry["rpd_used"] = int(entry.get("rpd_used", 0)) + 1
         # If a call succeeded after a previous exhaustion, the provider has reset quota.
-        if entry.get("exhausted_kind") == "rpd" or int(entry.get("rpd_used", 0)) >= rpd_limit:
+        elif entry.get("exhausted_kind") == "rpd" or int(entry.get("rpd_used", 0)) >= rpd_limit:
             entry["rpd_used"] = 1
         else:
             entry["rpd_used"] = int(entry.get("rpd_used", 0)) + 1
@@ -252,7 +267,7 @@ def record_request_usage(provider: str, model: str) -> None:
 
 def record_quota_exhausted(provider: str, model: str, msg: str, is_daily: bool) -> None:
     """Auto-calibrate quota gauge immediately when a 429 response arrives."""
-    key = f"{provider}:{model}"
+    key = _quota_key(provider, model)
     now = time.time()
     server_limit = _parse_server_limit(msg)
     reset_s = _parse_duration_seconds(msg)
@@ -275,7 +290,7 @@ def record_quota_exhausted(provider: str, model: str, msg: str, is_daily: bool) 
 
 def get_quota_status(provider: str, model: str) -> dict:
     """Return real-time quota gauge data for the selected (provider, model)."""
-    key = f"{provider}:{model}"
+    key = _quota_key(provider, model)
     now = time.time()
     if provider == "ollama":
         return {
@@ -424,7 +439,7 @@ PROVIDER_CATALOG: dict[str, dict] = {
     "anthropic": {
         "label": "Anthropic Claude",
         "env_var": "ANTHROPIC_API_KEY",
-        "models": ["claude-sonnet-4-20250514", "claude-3-5-haiku-latest"],
+        "models": ["claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-6"],
     },
     "openrouter": {
         "label": "OpenRouter",
@@ -526,14 +541,14 @@ def clear_cooldowns() -> None:
         _MODEL_COOLDOWN_UNTIL.clear()
 
 
-def _pace_dispatch(min_interval_seconds: float = 0.25) -> None:
-    global _LAST_DISPATCH_TS
+def _pace_dispatch(min_interval_seconds: float = 0.25, scope: str = "") -> None:
+    """Keep at least `min_interval_seconds` between two requests that use the same API key."""
     with _PACE_LOCK:
         now = time.monotonic()
-        wait = min_interval_seconds - (now - _LAST_DISPATCH_TS)
-        if wait > 0:
-            time.sleep(wait)
-        _LAST_DISPATCH_TS = time.monotonic()
+        due = max(now, _LAST_DISPATCH_TS.get(scope, 0.0) + min_interval_seconds)
+        _LAST_DISPATCH_TS[scope] = due
+    if due > now:
+        time.sleep(due - now)
 
 
 def _discover_ollama_models(base_url: str) -> list[str]:
@@ -599,6 +614,28 @@ def build_openai_payload(model: str, json_prompt: str, temperature: float) -> di
     if not base_name.startswith(("o1", "o3", "o4")):
         payload["temperature"] = temperature
     return payload
+
+
+def build_anthropic_payload(model: str, json_prompt: str) -> dict:
+    """Messages API payload for the current Claude models.
+
+    They reject `temperature` with a 400 and think before answering, so the depth is set with `effort`
+    and `max_tokens` leaves room for the thinking tokens.
+    """
+    return {
+        "model": model,
+        "max_tokens": 16000,
+        "output_config": {"effort": "low"},
+        "messages": [{"role": "user", "content": json_prompt}],
+    }
+
+
+def anthropic_text(body: dict) -> str:
+    """Join the text blocks of a Messages API response (thinking blocks can come first)."""
+    text = "".join(b.get("text", "") for b in body.get("content") or [] if b.get("type") == "text")
+    if not text.strip():
+        raise RuntimeError(f"Claude returned no text (stop_reason={body.get('stop_reason')})")
+    return text
 
 
 def _post_with_retry(
@@ -669,12 +706,12 @@ def generate_structured_json(
         # Strictly call ONLY the single model selected by the user (no cross-model hopping).
         # Free-Tier friendly: apply thinking_budget to ALL Gemini models (including hydrogen/neon),
         # adaptive pacing + Retry-After backoff for RPM/TPM 429s, and instant fast-fail on daily RPD exhaustion.
-        global _GEMINI_PACE_SECONDS
+        pace_scope = key_fingerprint(api_key)
         for attempt in range(3):
             check_cancelled(cancel_event)
             # Client-side RPM limit per (provider, model, key) before the request, 429 handling below stays.
             GLOBAL_LIMITER.acquire("gemini", model, api_key, cancel_event=cancel_event)
-            _pace_dispatch(_GEMINI_PACE_SECONDS)
+            _pace_dispatch(_GEMINI_PACE_SECONDS.get(pace_scope, 1.0), pace_scope)
             check_cancelled(cancel_event)
             set_ai_activity(
                 "working",
@@ -710,8 +747,8 @@ def generate_structured_json(
                         raise
                 check_cancelled(cancel_event)
                 record_request_usage("gemini", model)
-                if _GEMINI_PACE_SECONDS > 1.0:
-                    _GEMINI_PACE_SECONDS = max(1.0, _GEMINI_PACE_SECONDS - 0.5)
+                if _GEMINI_PACE_SECONDS.get(pace_scope, 1.0) > 1.0:
+                    _GEMINI_PACE_SECONDS[pace_scope] = max(1.0, _GEMINI_PACE_SECONDS[pace_scope] - 0.5)
                 return schema_cls.model_validate_json(resp.text)
             except JobCancelledError:
                 raise
@@ -730,7 +767,7 @@ def generate_structured_json(
                     if attempt < 2:
                         if "429" in msg:
                             record_quota_exhausted("gemini", model, msg, is_daily=False)
-                            _GEMINI_PACE_SECONDS = max(_GEMINI_PACE_SECONDS, 4.5)
+                            _GEMINI_PACE_SECONDS[pace_scope] = max(_GEMINI_PACE_SECONDS.get(pace_scope, 1.0), 4.5)
                             wait_s = _parse_retry_after_seconds(msg) or (10.0 * (attempt + 1))
                         else:
                             wait_s = 2.5 * (attempt + 1)
@@ -780,6 +817,7 @@ def generate_structured_json(
             cancel_event=cancel_event,
             rate_key=(provider, model, api_key),
         )
+        record_request_usage(provider, model)
         content = resp.json()["choices"][0]["message"]["content"]
         return schema_cls.model_validate_json(_extract_json_block(content))
 
@@ -794,18 +832,13 @@ def generate_structured_json(
                 "anthropic-version": "2023-06-01",
                 "Content-Type": "application/json",
             },
-            payload={
-                "model": model,
-                "max_tokens": 8192,
-                "temperature": temperature,
-                "messages": [{"role": "user", "content": json_prompt}],
-            },
+            payload=build_anthropic_payload(model, json_prompt),
             timeout_seconds=timeout_seconds,
             cancel_event=cancel_event,
             rate_key=("anthropic", model, api_key),
         )
-        content = resp.json()["content"][0]["text"]
-        return schema_cls.model_validate_json(_extract_json_block(content))
+        record_request_usage("anthropic", model)
+        return schema_cls.model_validate_json(_extract_json_block(anthropic_text(resp.json())))
 
     if provider == "ollama":
         base_url = (get_api_key("ollama") or "http://localhost:11434").rstrip("/")

@@ -729,8 +729,11 @@ def build_slots_for_mode(
     cross_topic_pairs: dict[str, list[tuple[str, int]]] | None = None,
     seed: int | None = None,
     sample_subskills: bool | None = None,
+    chapter_id: str | None = None,
 ) -> list[ExamSlot]:
     """Build target exam slots for QUESTION (1), MINI-TEST (15 diverse), or MOCK-TEST (30 predicted).
+
+    ``chapter_id`` limits QUESTION mode to one chapter (targeted practice); None = any chapter.
 
     MOCK-TEST draws its sub-skills weighted by predicted probability (``sample_subskills``, default on; set the
     env var ``MOCK_SAMPLE_SUBSKILLS=0`` for the fixed top-ranked forecast set).
@@ -755,7 +758,10 @@ def build_slots_for_mode(
     ]
 
     if mode == "question":
-        strand_id, ch_id, skills = rng.choice(chapter_pool)
+        pool = [c for c in chapter_pool if c[1] == chapter_id] if chapter_id else chapter_pool
+        if not pool:
+            raise ValueError(f"Unknown chapter: {chapter_id!r}")
+        strand_id, ch_id, skills = rng.choice(pool)
         sk = rng.choice(skills)
         fmt = rng.choices([QuestionFormat.MCQ_5, QuestionFormat.NUMERIC], weights=[5, 1])[0]
         sec_list = cross_topic_pairs.get(ch_id, [])
