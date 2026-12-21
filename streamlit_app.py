@@ -1464,10 +1464,7 @@ def _render_app() -> None:
     if st.session_state.view == "dashboard":
         from dashboard_page import render_dashboard
 
-        if st.button("← หน้าหลัก", key="back_from_dash"):
-            st.session_state.view = "home"
-            st.rerun()
-        render_dashboard()
+        render_dashboard()  # draws its own navigation, including the way back home
         return
 
     # ================= VIEW 2: STEP 2 DIFFICULTY SLIDER (Olive / Purple / Crimson) =================

@@ -311,7 +311,10 @@ def test_dashboard_renders_with_and_without_data(results_tmp):
     (results_tmp / "quality_report.json").write_text(json.dumps(report), encoding="utf-8")
     at = AppTest.from_function(app, default_timeout=60).run()
     assert not at.exception
-    assert any(m.label == "เฉลยถูก" for m in at.metric)
+    at.session_state["dash_tab"] = 2  # the tab with run logs and human ratings
+    at.run()
+    assert not at.exception
+    assert any("answer_correct.rate" in d.value.columns for d in at.dataframe)
 
 
 def test_run_log_redacts_api_keys(results_tmp):

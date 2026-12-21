@@ -19,8 +19,8 @@
 | Area | Status |
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author defined the problem, the modeling approach, the verification rule, and the UX, and reviewed generated exams manually |
-| Size | ~21,000 lines of Python (including tests) |
-| Tests | 323 `pytest` tests, run by GitHub Actions on every push — exam room (grading, deadline, save files, sample answers recomputed independently), end-to-end Streamlit flows with a fake generator, per-visitor quota, schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-first answer checks (LLM code is never executed for a seeded slot, SymPy equivalence, duplicate-value choices, fallback when a slot has no seed), batch logic audit (15 per call, split on broken JSON, fail-closed, auditor answer vs seed answer), structured failure records and the failure report, lessons from failed drafts (scope selection, cap, hash, candidates never edit the file), client rate limiter (12 RPM per provider + model + key, thread-safe, cancel), batch repair, audit pipelined with generation, the batch-size experiment flag, second-look audit when the blind audit disagrees with the seed, a stubborn slot no longer stops the whole exam, sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels), question diversity (seed number ranges, cross-run seed memory, sub-skill sampling), year weighting and source kinds, LLM call report; no test measures question quality |
+| Size | ~22,000 lines of Python (including tests) |
+| Tests | 338 `pytest` tests, run by GitHub Actions on every push — exam room (grading, deadline, save files, sample answers recomputed independently), end-to-end Streamlit flows with a fake generator, per-visitor quota, schema, verifier rules, sandbox limits, retriever, PDF/server, result logging, dashboard, problem reports, seed-first answer checks (LLM code is never executed for a seeded slot, SymPy equivalence, duplicate-value choices, fallback when a slot has no seed), batch logic audit (15 per call, split on broken JSON, fail-closed, auditor answer vs seed answer), structured failure records and the failure report, lessons from failed drafts (scope selection, cap, hash, candidates never edit the file), client rate limiter (12 RPM per provider + model + key, thread-safe, cancel), batch repair, audit pipelined with generation, the batch-size experiment flag, second-look audit when the blind audit disagrees with the seed, a stubborn slot no longer stops the whole exam, sub-skill seed matching (every seed archetype run in the SymPy sandbox at all 3 levels), question diversity (seed number ranges, cross-run seed memory, sub-skill sampling), year weighting and source kinds, LLM call report; no test measures question quality |
 | Question quality | **Not measured yet.** The rating tools are ready (`eval/RUBRIC.md`, `eval-sheet`, `eval-report`), but no human ratings have been collected, so no figure exists for how many generated questions are correct, clear, or on-level |
 | Quality pilot | **Planned, not rated yet.** First step: 20 generated questions (+5 real past-exam questions mixed in blind) rated by the author alone ([ROADMAP.md](ROADMAP.md), Phase 1 step 0). Any figure from it will be labeled **"pilot, 1 rater, n=20, 95% CI"**: the CI is wide and one rater gives no Cohen's κ. The 120-item, 2–3-rater study remains the goal. Star ratings from the public Streamlit site are not used as quality evidence |
 | Demo | Streamlit Community Cloud (link above). A built-in 15-question sample exam works without any key; generating new questions needs your own LLM API key |
@@ -106,7 +106,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env        # add GEMINI_API_KEY or another provider key
 python -m src.server        # http://127.0.0.1:8000  (or run_dashboard.bat)
 streamlit run streamlit_app.py
-python -m pytest -q         # 323 tests
+python -m pytest -q         # 338 tests
 python -m src.pipeline diversity-report   # offline repetition check, no API calls
 ```
 
@@ -136,6 +136,8 @@ Public Streamlit app hardening (2026-12-01):
 
 Everything is written under `results/` and shown in the app's **DASHBOARD** page. Full Thai guide below.
 
+The dashboard has five tabs: ภาพรวม (an answer-sheet view of the last five real papers next to the 30 forecast questions; click a chapter for its details), ทำนาย (backtest against three simple methods, year by year), สร้างโจทย์ (run logs: one card per logged number, drafts lost at each gate, human ratings), เสียงผู้ใช้ (stars and problem reports; the page colour follows the chosen level) and สมุดทดลอง (experiments, before and after). Uploads, downloads, forms and full tables sit under "ไฟล์และตารางเต็ม" at the bottom of a tab. Headlines are computed from the data, and a tab without data says so. Code: `src/dashboard_data.py` (numbers), `web/dashboard.js` + `web/dashboard.css` (drawing), `dashboard_page.py` (Streamlit).
+
 | What | Where | How |
 | :--- | :--- | :--- |
 | Each generation run (model, prompt version, gates passed, repair rounds, LLM calls, time) | `results/runs/*.jsonl` | Automatic. Metadata only: no question text, no API keys |
@@ -151,7 +153,7 @@ Streamlit Cloud wipes its disk on restart: download the run logs from the dashbo
 
 1. GitHub → Settings → Developer settings → Fine-grained tokens → Generate. Repository access: only this repo (or a separate private repo). Permissions: **Contents: Read and write**. Nothing else.
 2. Streamlit Cloud → the app → Settings → Secrets: `RATINGS_GITHUB_TOKEN = "github_pat_..."`. Optional: `RATINGS_GITHUB_REPO = "owner/name"`, `RATINGS_GITHUB_BRANCH`, `RATINGS_GITHUB_PATH`.
-3. Reboot the app. The DASHBOARD → รีวิวข้อสอบ tab says whether backup is on.
+3. Reboot the app. DASHBOARD → เสียงผู้ใช้ → "ดาวน์โหลดและนำเข้ารีวิว" says whether backup is on.
 
 This repo is public, so the `data` branch (stars, a 160-character question preview and any comment) is public too. To keep it private, point `RATINGS_GITHUB_REPO` at a private repo and give the token access to that repo only. Each rating is one commit on `data`; `main` is untouched.
 
@@ -160,7 +162,7 @@ This repo is public, so the `data` branch (stars, a 160-character question previ
 - Stored: the question's mode, slot, chapter, sub-skill, format, first 160 characters of the stem, job id, model, the category and the comment. Not stored: name, e-mail, session id, IP, API keys. The time is rounded to the hour.
 - E-mail addresses, phone numbers, Thai ID numbers, links, LINE/IG ids and @handles are removed from the comment before it is saved.
 - The form keeps its text only in that visitor's session and gets fresh, empty fields after each submit; one report per item and problem type per session, at most 30 per session.
-- DASHBOARD → รายงานโจทย์ผิด shows counts by chapter and problem type to everyone. Comment text appears only after entering `DASHBOARD_ADMIN_PASSWORD` (a Streamlit secret; if unset, comments are never shown in the app). The unlock lasts for that browser session only.
+- DASHBOARD → เสียงผู้ใช้ → "รายงานโจทย์ผิดแบบละเอียด" shows counts by chapter and problem type to everyone. Comment text appears only after entering `DASHBOARD_ADMIN_PASSWORD` (a Streamlit secret; if unset, comments are never shown in the app). The unlock lasts for that browser session only.
 - Backup uses the same token as the ratings and goes to `problem_reports.jsonl` on the `data` branch. Comments are pushed **only to a repo GitHub reports as private**: set `REPORTS_GITHUB_REPO = "owner/private-repo"` (and give the token access to it, or set a separate `REPORTS_GITHUB_TOKEN`). With a public repo the report is backed up without its comment. `data/reports/problem_reports.jsonl` is git-ignored.
 - Use reports to find which chapters need work. Do not compute a before/after error rate from them: who reports is self-selected. Quality numbers come from the blind rating in `eval/`.
 
@@ -184,6 +186,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 
 | Date | Change |
 | :--- | :--- |
+| 2026-12-22 | New DASHBOARD design: answer-sheet overview, 7 tabs merged into 5, full-width layout, page colour follows the level, one card per logged metric, headlines computed from the data. Drawn by a Streamlit v2 component; every upload, download, form and table is kept. Fixed: grouping run logs by a text column failed or skipped columns when a log contained `llm_calls_by_model`; an unreadable upload no longer breaks the page |
 | 2026-12-22 | Exam room with timer and score report, key-free sample exam, save/open exam file, chapter choice in QUESTION mode. Fixes: quota counter, activity text and 429 slow-down were shared by all visitors of the public app (now per API key); the previous question's answer stayed selected on the next one; items created in the same minute shared one star rating and report id; ratings and reports were stored without the model; a mini/mock test was lost after going home; adding a key could switch the selected model; retired Claude models replaced and the Claude request format updated (not tested with a real key); paid providers were shown as "free, unlimited"; times shown in UTC; `st.components.v1.html` (being removed from Streamlit) replaced by `st.iframe`, `streamlit>=1.62,<2` |
 | 2026-12-19 | Fix: second-look audit call when the blind audit disagrees with the seed answer (`AUDIT_DISPUTE`), auditor thinking budget 512 (`AUDIT_THINKING_BUDGET`), a slot that fails every retry no longer stops the exam (pool item or dropped + renumbered) |
 | 2026-12-18 | Plan B step 5: client rate limiter per (provider, model, key), default 12 RPM (`LLM_RPM`, 429/cooldown kept); batch repair of a chunk's failed items in one call with each item's failure category + reason (`BATCH_REPAIR`); audit of finished chunks runs while later chunks generate (`PIPELINE_AUDIT`); experiment flag `EXPERIMENT_GEN_BATCH=10` (off by default), runs record `gen_batch_size`; per-category counters `fail_<category>` |
@@ -224,8 +227,8 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 | ด้าน | สถานะ |
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำกำหนดโจทย์ วิธีสร้างโมเดล กติกาการตรวจ และ UX และตรวจข้อสอบที่สร้างด้วยตาตัวเอง |
-| ขนาด | ~21,000 บรรทัด (รวมเทสต์) |
-| เทสต์ | 323 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (ห้องสอบบนเว็บ (ตรวจคะแนน หมดเวลา ไฟล์บันทึก คำนวณเฉลยชุดตัวอย่างซ้ำแยกต่างหาก), ทดสอบแอป Streamlit ทั้งเส้นทางด้วยตัวสร้างโจทย์จำลอง, โควตาแยกรายผู้ใช้, schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, การตรวจแบบ seed-first (ข้อที่มี seed ไม่รันโค้ด LLM, เทียบด้วย SymPy equivalence, ตัวเลือกค่าซ้ำ, fallback เมื่อไม่มี seed), audit แบบ batch (15 ข้อต่อ call, แบ่งครึ่งเมื่อ JSON พัง, fail-closed, เทียบคำตอบของ auditor กับ seed), บันทึกความล้มเหลวแบบมีโครงสร้างและ failure-report, บทเรียนจากข้อที่ตก (เลือกตาม scope, จำกัดจำนวน, hash, lesson-candidates ไม่แก้ไฟล์จริง), rate limiter ฝั่ง client (12 RPM ต่อ provider + รุ่น + key, ปลอดภัยเมื่อหลาย thread, ยกเลิกได้), repair แบบ batch, audit ไปพร้อมกับการเจน, flag ทดลองขนาด batch, การตรวจรอบสองเมื่อ auditor ไม่ตรงกับ seed, ข้อที่ตกซ้ำไม่ทำให้ทั้งชุดพัง, การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ, ความหลากหลายของโจทย์, น้ำหนักตามปีและชนิดแหล่งข้อสอบ, รายงานจำนวนเรียก LLM) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
+| ขนาด | ~22,000 บรรทัด (รวมเทสต์) |
+| เทสต์ | 338 tests ผ่านทั้งหมด และ GitHub Actions รันให้ทุกครั้งที่ push (ห้องสอบบนเว็บ (ตรวจคะแนน หมดเวลา ไฟล์บันทึก คำนวณเฉลยชุดตัวอย่างซ้ำแยกต่างหาก), ทดสอบแอป Streamlit ทั้งเส้นทางด้วยตัวสร้างโจทย์จำลอง, โควตาแยกรายผู้ใช้, schema, กฎตรวจคำตอบ, sandbox, retriever, PDF/server, การบันทึกผล, dashboard, รายงานโจทย์ผิด, การตรวจแบบ seed-first (ข้อที่มี seed ไม่รันโค้ด LLM, เทียบด้วย SymPy equivalence, ตัวเลือกค่าซ้ำ, fallback เมื่อไม่มี seed), audit แบบ batch (15 ข้อต่อ call, แบ่งครึ่งเมื่อ JSON พัง, fail-closed, เทียบคำตอบของ auditor กับ seed), บันทึกความล้มเหลวแบบมีโครงสร้างและ failure-report, บทเรียนจากข้อที่ตก (เลือกตาม scope, จำกัดจำนวน, hash, lesson-candidates ไม่แก้ไฟล์จริง), rate limiter ฝั่ง client (12 RPM ต่อ provider + รุ่น + key, ปลอดภัยเมื่อหลาย thread, ยกเลิกได้), repair แบบ batch, audit ไปพร้อมกับการเจน, flag ทดลองขนาด batch, การตรวจรอบสองเมื่อ auditor ไม่ตรงกับ seed, ข้อที่ตกซ้ำไม่ทำให้ทั้งชุดพัง, การจับคู่ seed กับหัวข้อย่อย ซึ่งรัน seed ทุกแบบใน sandbox ครบ 3 ระดับ, ความหลากหลายของโจทย์, น้ำหนักตามปีและชนิดแหล่งข้อสอบ, รายงานจำนวนเรียก LLM) ยังไม่มีเทสต์ที่วัดคุณภาพโจทย์ |
 | คุณภาพโจทย์ | **ยังไม่เคยวัด** เครื่องมือให้คะแนนพร้อมแล้ว (`eval/RUBRIC.md`) แต่ยังไม่มีคนตรวจ จึงยังไม่รู้ว่าเฉลยถูกกี่ % โจทย์ชัดกี่ % |
 | Pilot คุณภาพ | **วางแผนแล้ว ยังไม่ได้ให้คะแนน** ขั้นแรก: โจทย์ AI 20 ข้อ (+ข้อสอบจริง 5 ข้อผสมแบบ blind) ผู้จัดทำตรวจคนเดียว ([ROADMAP.md](ROADMAP.md)) ตัวเลขที่ได้ต้องติดป้าย **"pilot, 1 rater, n=20, 95% CI"** เสมอ เพราะช่วงความเชื่อมั่นกว้างและคนเดียวคำนวณ κ ไม่ได้ เป้าหมายจริงยังเป็นชุด 120 ข้อ ผู้ประเมิน 2–3 คน ดาวที่ผู้ใช้ให้บนเว็บ Streamlit สาธารณะไม่นับเป็นหลักฐานคุณภาพ |
 | หลักฐานการจัดผังบท | **ยังอ่อน** ทดสอบได้ 4 ปี (2566–2569) จูนพารามิเตอร์บนปีเดียวกับที่ทดสอบ และชนะการ "นับความถี่ตรงๆ" แค่นิดเดียว |
@@ -284,7 +287,7 @@ Development now focuses on **evaluation, quality checking, and separating the LL
 python -m pip install -r requirements.txt
 cp .env.example .env
 python -m src.server        # หรือ run_dashboard.bat
-python -m pytest -q         # 323 tests
+python -m pytest -q         # 338 tests
 python -m src.pipeline diversity-report   # วัดความซ้ำของโจทย์แบบไม่ใช้ API
 ```
 
@@ -309,7 +312,15 @@ python -m src.pipeline diversity-report   # วัดความซ้ำขอ
 
 ### การบันทึกผล
 
-ทุกอย่างอยู่ในโฟลเดอร์ `results/` และดูได้ในหน้า **DASHBOARD** ของแอป (ปุ่มที่ 4 ในหน้าแรก)
+ทุกอย่างอยู่ในโฟลเดอร์ `results/` และดูได้ในหน้า **DASHBOARD** ของแอป (เข้าจากปุ่ม DASHBOARD ในหน้าแรก) มี 5 แท็บ:
+
+- **ภาพรวม:** กระดาษคำตอบแบบฝนวงกลม เทียบข้อสอบจริง 5 ปีล่าสุดกับ 30 ข้อที่ทำนาย กดที่บทเพื่อดูรายละเอียด
+- **ทำนาย:** ผลย้อนหลังรายปีเทียบกับวิธีง่ายๆ 3 แบบ และผลเทียบข้อสอบจริงเมื่อรัน `score-forecast` แล้ว
+- **สร้างโจทย์:** ตัวเลขทุกตัวใน run log ได้การ์ดของตัวเอง, โจทย์หายไปที่ด่านไหน, คุณภาพจากคนตรวจ
+- **เสียงผู้ใช้:** ดาวและรายงานโจทย์ผิด สีทั้งหน้าเปลี่ยนตามระดับที่เลือก
+- **สมุดทดลอง:** แต่ละการทดลองพร้อมผลก่อนและหลัง
+
+การอัปโหลด ดาวน์โหลด ฟอร์ม และตารางเต็มอยู่ใต้หัวข้อ "ไฟล์และตารางเต็ม" ท้ายแต่ละแท็บ พาดหัวทุกอันคำนวณจากข้อมูล และแท็บที่ยังไม่มีข้อมูลจะบอกตรงๆ โค้ดอยู่ที่ `src/dashboard_data.py` (ตัวเลข), `web/dashboard.js` กับ `web/dashboard.css` (หน้าตา) และ `dashboard_page.py` (Streamlit)
 
 | บันทึกอะไร | ไฟล์ | ทำอย่างไร |
 | :--- | :--- | :--- |
@@ -326,13 +337,13 @@ python -m src.pipeline diversity-report   # วัดความซ้ำขอ
 - **สำรองรีวิวดาวอัตโนมัติ (ไม่บังคับ):** ใส่ `RATINGS_GITHUB_TOKEN` ใน Streamlit secrets แล้วทุกรีวิวจะถูกต่อท้ายไฟล์ `user_ratings.jsonl` ในบรานช์ `data` (สร้างให้เอง) และโหลดกลับมาเองเมื่อแอปรีสตาร์ท ถ้าไม่ใส่ token ระบบทำงานเหมือนเดิม วิธีตั้งค่า:
   1. GitHub → Settings → Developer settings → Fine-grained tokens → Generate ให้สิทธิ์เฉพาะ repo นี้ (หรือ repo private แยก) สิทธิ์ **Contents: Read and write** อย่างเดียว
   2. Streamlit Cloud → แอป → Settings → Secrets ใส่ `RATINGS_GITHUB_TOKEN = "github_pat_..."` (ถ้าจะเก็บที่อื่นใส่ `RATINGS_GITHUB_REPO = "owner/name"` เพิ่ม)
-  3. กด Reboot app แล้วดูที่ DASHBOARD → แท็บรีวิวข้อสอบ จะขึ้นว่าสำรองอัตโนมัติเปิดอยู่หรือไม่
+  3. กด Reboot app แล้วดูที่ DASHBOARD → เสียงผู้ใช้ → "ดาวน์โหลดและนำเข้ารีวิว" จะขึ้นว่าสำรองอัตโนมัติเปิดอยู่หรือไม่
   - repo นี้เป็น public บรานช์ `data` (ดาว, ตัวอย่างโจทย์ 160 ตัวอักษร, คอมเมนต์) จึงเป็น public ด้วย ถ้าอยากเก็บเป็นส่วนตัวให้ตั้ง `RATINGS_GITHUB_REPO` เป็น repo private แยก ทุกรีวิวเป็น 1 commit ในบรานช์ `data` ไม่แตะ `main`
 - **รายงานโจทย์ผิด:** ใต้ผลทุกแบบ (ข้อเดี่ยว, Mini-Test, Mock-Test) มีกล่อง "🚩 รายงานโจทย์ผิด" ให้เลือกข้อ เลือกประเภทปัญหา (เฉลยผิด, โจทย์กำกวม, ตัวเลือกผิด, วิธีทำผิด, นอกหลักสูตร/ระดับไม่ตรง, LaTeX เพี้ยน, อื่น ๆ) และพิมพ์รายละเอียดได้ไม่เกิน 500 ตัวอักษร ผู้ใช้ส่วนใหญ่เป็นผู้เยาว์ จึงออกแบบให้ไม่ระบุตัวตน:
   - เก็บ: โหมด, ข้อที่, บท, ทักษะย่อย, รูปแบบ, ต้นโจทย์ 160 ตัวอักษร, job id, โมเดล, ประเภทปัญหา, คอมเมนต์ ไม่เก็บ: ชื่อ อีเมล session id IP และ API key เวลาปัดเป็นรายชั่วโมง
   - ลบอีเมล เบอร์โทร เลขบัตรประชาชน ลิงก์ ไลน์/ไอจี และ @ชื่อผู้ใช้ ออกจากคอมเมนต์ก่อนบันทึก
   - ข้อความในฟอร์มอยู่แค่ใน session ของคนนั้น และฟอร์มเปลี่ยนเป็นช่องว่างใหม่ทุกครั้งที่ส่ง ส่งได้ 1 ครั้งต่อข้อต่อประเภทปัญหา และไม่เกิน 30 ครั้งต่อ session
-  - DASHBOARD → แท็บรายงานโจทย์ผิด แสดงจำนวนตามบทและประเภทให้ทุกคนดู ส่วนข้อความคอมเมนต์จะเห็นได้หลังใส่รหัส `DASHBOARD_ADMIN_PASSWORD` (ตั้งใน Streamlit Secrets ถ้าไม่ตั้งจะไม่แสดงคอมเมนต์ในแอปเลย) ปลดล็อกได้เฉพาะ browser session นั้น
+  - DASHBOARD → เสียงผู้ใช้ → "รายงานโจทย์ผิดแบบละเอียด" แสดงจำนวนตามบทและประเภทให้ทุกคนดู ส่วนข้อความคอมเมนต์จะเห็นได้หลังใส่รหัส `DASHBOARD_ADMIN_PASSWORD` (ตั้งใน Streamlit Secrets ถ้าไม่ตั้งจะไม่แสดงคอมเมนต์ในแอปเลย) ปลดล็อกได้เฉพาะ browser session นั้น
   - สำรองด้วย token เดียวกับรีวิวดาว ไปที่ไฟล์ `problem_reports.jsonl` ในบรานช์ `data` คอมเมนต์จะถูกส่ง **เฉพาะ repo ที่ GitHub ยืนยันว่าเป็น private** ให้ตั้ง `REPORTS_GITHUB_REPO = "owner/private-repo"` (และให้ token เข้าถึง repo นั้น หรือตั้ง `REPORTS_GITHUB_TOKEN` แยก) ถ้าเป็น repo public จะสำรองรายงานโดยไม่มีคอมเมนต์ ไฟล์ `data/reports/problem_reports.jsonl` ถูก git-ignore
   - ใช้รายงานเพื่อหาว่าบทไหนมีปัญหา ห้ามคิดอัตราโจทย์ผิดก่อน/หลังจากรายงาน เพราะคนที่กดรายงานเลือกตัวเอง ตัวเลขคุณภาพต้องมาจากการให้คะแนนแบบ blind ใน `eval/`
 
@@ -340,6 +351,7 @@ python -m src.pipeline diversity-report   # วัดความซ้ำขอ
 
 | วันที่ | เปลี่ยนอะไร |
 | :--- | :--- |
+| 2026-12-22 | หน้า DASHBOARD โฉมใหม่: ภาพรวมแบบกระดาษคำตอบ, รวม 7 แท็บเหลือ 5, กว้างเต็มจอ, สีทั้งหน้าเปลี่ยนตามระดับ, ตัวชี้วัดทุกตัวได้การ์ดของตัวเอง, พาดหัวคำนวณจากข้อมูล วาดด้วย Streamlit component v2 โดยยังมีการอัปโหลด ดาวน์โหลด ฟอร์ม และตารางเดิมครบ แก้บั๊ก: จัดกลุ่ม run log ตามคอลัมน์ข้อความไม่ได้หรือขาดบางคอลัมน์เมื่อ log มี `llm_calls_by_model` และไฟล์อัปโหลดที่อ่านไม่ได้ไม่ทำให้หน้าพังอีก |
 | 2026-12-22 | ห้องสอบบนเว็บพร้อมจับเวลาและผลคะแนน, ชุดตัวอย่างไม่ต้องใช้คีย์, บันทึก/เปิดไฟล์ชุดข้อสอบ, เลือกบทในโหมด QUESTION แก้บั๊ก: ตัวนับโควตา ข้อความสถานะ และการหน่วงหลัง 429 ใช้ร่วมกันทุกคนบนแอปสาธารณะ (ตอนนี้แยกตาม API Key), คำตอบข้อก่อนค้างในข้อใหม่, ข้อที่สร้างในนาทีเดียวกันใช้ดาวและรหัสรายงานร่วมกัน, ดาวและรายงานไม่บันทึกชื่อโมเดล, ชุด mini/mock หายเมื่อกลับหน้าหลัก, เพิ่มคีย์แล้วโมเดลที่เลือกเปลี่ยนเอง, เปลี่ยนรุ่น Claude ที่เลิกให้บริการและแก้รูปแบบคำขอ (ยังไม่ได้ทดสอบกับคีย์จริง), ผู้ให้บริการแบบเสียเงินแสดงว่า "ฟรีไม่จำกัด", เวลาแสดงเป็น UTC, เปลี่ยน `st.components.v1.html` ที่ Streamlit กำลังถอดออกเป็น `st.iframe` และตั้ง `streamlit>=1.62,<2` |
 | 2026-12-19 | แก้: ตรวจรอบสองเมื่อ audit ไม่ตรงกับคำตอบ seed (`AUDIT_DISPUTE`), ให้ auditor คิดได้ 512 token (`AUDIT_THINKING_BUDGET`), ข้อที่ตกทุกรอบไม่ทำให้ทั้งชุดหยุด (ใช้ข้อจากคลังหรือตัดออกแล้วเรียงเลขใหม่) |
 | 2026-12-18 | แผน B ขั้น 5: rate limiter ฝั่ง client แยกตาม (provider, รุ่น, key) ค่าเริ่มต้น 12 RPM (`LLM_RPM` และยังมี 429/cooldown เดิม), repair แบบ batch รวมข้อที่ตกในชุดย่อยเป็น call เดียวพร้อม category + เหตุผล (`BATCH_REPAIR`), audit ชุดที่เสร็จแล้วไปพร้อมกับการเจนชุดถัดไป (`PIPELINE_AUDIT`), flag ทดลอง `EXPERIMENT_GEN_BATCH=10` (ปิดเป็นค่าเริ่มต้น) และ run log บันทึก `gen_batch_size`, ตัวนับแยก category `fail_<category>` |
